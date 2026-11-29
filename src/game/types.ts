@@ -15,6 +15,8 @@ export type PlayerState =
 
 export type FacingDirection = -1 | 1;
 
+export type GroundSurface = 'normal' | 'ice' | 'snow';
+
 export const TILE = {
   EMPTY: 0,
   SOLID: 1,
@@ -22,13 +24,24 @@ export const TILE = {
   SLOPE_RIGHT: 2,
   /** Rises up-left (\): slides player down-right */
   SLOPE_LEFT: 3,
+  ICE: 4,
+  SNOW: 5,
 } as const;
 
 export type TileType = (typeof TILE)[keyof typeof TILE];
 
+export interface SolidTile extends Rect {
+  tile: TileType;
+}
 export interface SlopeTile {
   x: number;
   y: number;
   size: number;
   type: typeof TILE.SLOPE_RIGHT | typeof TILE.SLOPE_LEFT;
+}
+
+export interface WindZone {
+  readonly rect: Rect;
+  /** Horizontal acceleration in px/s^2 (negative = blows left, positive = blows right) */
+  readonly forceX: number;
 }

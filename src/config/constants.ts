@@ -25,3 +25,19 @@ export const PLAYER_PHYSICS = {
   SPLAT_FALL_VELOCITY: 600, // px/s downward speed needed to trigger splat
   SPLAT_DURATION: 0.6, // seconds of input lock after hard fall
 } as const;
+
+export const BIOME_PHYSICS = {
+  /** Ice surface */
+  ICE_ACCEL: 200, // How fast you speed up when walking on ice (px/s^2)
+  ICE_FRICTION: 85, // How fast you slow down when stopping/charging on ice (lower = more slippery)
+  ICE_LAND_KEEP: 0.85, // Fraction of horizontal speed kept when landing on ice (0 to 1)
+
+  /** Snow surface */
+  SNOW_WALK_SPEED: 0, // 0 = cannot walk on snow (can still aim left/right and jump)
+
+  /** Alternating Wind cycle */
+  WIND_STRENGTH: 155, // Wind push force (px/s^2)
+  WIND_BLOW_DURATION: 3.5, // Seconds blowing left->right or right->left
+  WIND_CALM_DURATION: 2.0, // Seconds of static calm between gusts
+  MAX_WIND_VX: 260, // Maximum horizontal air speed while pushed by wind
+} as const;

@@ -1,11 +1,11 @@
-import { PLAYER_PHYSICS } from '../config/constants';
+import { PLAYER_PHYSICS, BIOME_PHYSICS } from '../config/constants';
 import { Animator, type AnimationClip } from '../engine/Animator';
 import type { InputManager } from '../engine/InputManager';
 import type { SoundManager } from '../engine/SoundManager';
 import type { SpriteSheet } from '../engine/SpriteSheet';
 import { rectsOverlap } from './collision';
 import type { TileMap } from './TileMap';
-import { TILE, type FacingDirection, type PlayerState, type Rect } from './types';
+import { TILE, type FacingDirection, type PlayerState, type Rect, GroundSurface } from './types';
 
 type PlayerAnim =
   | 'idle'
@@ -26,6 +26,11 @@ const PLAYER_CLIPS: Record<PlayerAnim, AnimationClip> = {
   splat: { frames: [7], fps: 1, loop: false },
 };
 
+function moveToward(current: number, target: number, maxDelta: number): number {
+  if (Math.abs(target - current) <= maxDelta) return target;
+  return current + Math.sign(target - current) * maxDelta;
+}
+
 export class Player {
   public x: number;
   public y: number;
@@ -41,6 +46,7 @@ export class Player {
   private splatTimer = 0;
   private hasBounced = false;
   private readonly animator = new Animator<PlayerAnim>(PLAYER_CLIPS, 'idle');
+  private groundSurface: GroundSurface = 'normal';
 
   public jumps = 0;
   public falls = 0;
@@ -68,6 +74,7 @@ export class Player {
     this.hasBounced = false;
     this.jumps = 0;
     this.falls = 0;
+    this.groundSurface = 'normal';
   }
 
   public get centerY(): number {
@@ -78,16 +85,23 @@ export class Player {
     return Math.min(1, this.chargeTimer / PLAYER_PHYSICS.MAX_CHARGE_TIME);
   }
 
-  public update(dt: number, input: InputManager, tileMap: TileMap): void {
+  public update(
+    dt: number,
+    input: InputManager,
+    tileMap: TileMap,
+    windForceX = 0
+  ): void {
     switch (this.state) {
       case 'idle':
       case 'walking':
-        this.handleGroundedState(input);
+        this.handleGroundedState(dt, input, windForceX);
         break;
       case 'charging':
-        this.handleChargingState(dt, input);
+        this.handleChargingState(dt, input, windForceX);
         break;
       case 'airborne':
+        this.applyAirWind(dt, windForceX);
+        break;
       case 'sliding':
         break;
       case 'splat':
@@ -144,33 +158,65 @@ export class Player {
     this.animator.update(dt);
   }
 
-  private handleGroundedState(input: InputManager): void {
+  private handleGroundedState(
+    dt: number,
+    input: InputManager,
+    windForceX: number
+  ): void {
     const left = input.isDown('left');
     const right = input.isDown('right');
 
     if (input.wasJustPressed('jump')) {
-      this.vx = 0;
+      if (this.groundSurface !== 'ice') {
+        this.vx = 0;
+      }
       this.chargeTimer = 0;
       this.state = 'charging';
       return;
     }
 
+    const walkSpeed =
+      this.groundSurface === 'snow'
+        ? BIOME_PHYSICS.SNOW_WALK_SPEED
+        : PLAYER_PHYSICS.WALK_SPEED;
+
+    let targetVx = 0;
     if (left && !right) {
-      this.vx = -PLAYER_PHYSICS.WALK_SPEED;
       this.facing = -1;
-      this.state = 'walking';
+      targetVx = -walkSpeed;
+      this.state = walkSpeed > 0 ? 'walking' : 'idle';
     } else if (right && !left) {
-      this.vx = PLAYER_PHYSICS.WALK_SPEED;
       this.facing = 1;
-      this.state = 'walking';
+      targetVx = walkSpeed;
+      this.state = walkSpeed > 0 ? 'walking' : 'idle';
     } else {
-      this.vx = 0;
       this.state = 'idle';
+    }
+
+    if (this.groundSurface === 'ice') {
+      const rate =
+        targetVx !== 0
+          ? BIOME_PHYSICS.ICE_ACCEL
+          : BIOME_PHYSICS.ICE_FRICTION;
+      this.vx = moveToward(this.vx, targetVx, rate * dt);
+      this.vx += windForceX * 0.35 * dt;
+    } else {
+      this.vx = targetVx;
     }
   }
 
-  private handleChargingState(dt: number, input: InputManager): void {
-    this.vx = 0;
+  private handleChargingState(
+    dt: number,
+    input: InputManager,
+    windForceX: number
+  ): void {
+    if (this.groundSurface === 'ice') {
+      this.vx = moveToward(this.vx, 0, BIOME_PHYSICS.ICE_FRICTION * dt);
+      this.vx += windForceX * 0.35 * dt;
+    } else {
+      this.vx = 0;
+    }
+
     this.chargeTimer += dt;
 
     const left = input.isDown('left');
@@ -182,6 +228,14 @@ export class Player {
     if (reachedMax || input.wasJustReleased('jump')) {
       this.launchJump(left, right);
     }
+  }
+
+  private applyAirWind(dt: number, windForceX: number): void {
+    if (windForceX === 0) return;
+    this.vx = Math.max(
+      -BIOME_PHYSICS.MAX_WIND_VX,
+      Math.min(BIOME_PHYSICS.MAX_WIND_VX, this.vx + windForceX * dt)
+    );
   }
 
   private launchJump(left: boolean, right: boolean): void {
@@ -257,13 +311,28 @@ export class Player {
         this.vy = 0;
         grounded = true;
 
+        this.groundSurface =
+          solid.tile === TILE.ICE
+            ? 'ice'
+            : solid.tile === TILE.SNOW
+              ? 'snow'
+              : 'normal';
+
         if (this.state === 'airborne' || this.state === 'sliding') {
-          this.vx = 0;
           this.hasBounced = false;
-          if (
+
+          if (this.groundSurface === 'ice') {
+            this.vx *= BIOME_PHYSICS.ICE_LAND_KEEP;
+          } else {
+            this.vx = 0;
+          }
+
+          const shouldSplat =
             this.state === 'airborne' &&
-            impactVy >= PLAYER_PHYSICS.SPLAT_FALL_VELOCITY
-          ) {
+            this.groundSurface !== 'snow' &&
+            impactVy >= PLAYER_PHYSICS.SPLAT_FALL_VELOCITY;
+
+          if (shouldSplat) {
             this.state = 'splat';
             this.splatTimer = PLAYER_PHYSICS.SPLAT_DURATION;
             this.falls++;

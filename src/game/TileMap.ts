@@ -1,12 +1,24 @@
 import { GAME_CONFIG } from '../config/constants';
-import { TILE, type Rect, type SlopeTile, type TileType } from './types';
+import {
+  TILE,
+  type Rect,
+  type SlopeTile,
+  type SolidTile,
+  type TileType,
+} from './types';
 
 const CHAR_TO_TILE: Record<string, TileType> = {
   '.': TILE.EMPTY,
   '#': TILE.SOLID,
   '/': TILE.SLOPE_RIGHT,
   '\\': TILE.SLOPE_LEFT,
+  I: TILE.ICE,
+  S: TILE.SNOW,
 };
+
+function isSolidTile(tile: TileType): boolean {
+  return tile === TILE.SOLID || tile === TILE.ICE || tile === TILE.SNOW;
+}
 
 export class TileMap {
   public readonly cols: number;
@@ -46,18 +58,19 @@ export class TileMap {
   }
 
   /** Returns only SOLID tile rects overlapping the given bounding box */
-  public getSolidRectsNear(bounds: Rect): Rect[] {
+  public getSolidRectsNear(bounds: Rect): SolidTile[] {
     const T = GAME_CONFIG.TILE_SIZE;
     const minCol = Math.floor(bounds.x / T);
     const maxCol = Math.floor((bounds.x + bounds.width - 0.001) / T);
     const minRow = Math.floor(bounds.y / T);
     const maxRow = Math.floor((bounds.y + bounds.height - 0.001) / T);
 
-    const solids: Rect[] = [];
+    const solids: SolidTile[] = [];
     for (let row = minRow; row <= maxRow; row++) {
       for (let col = minCol; col <= maxCol; col++) {
-        if (this.getTile(col, row) === TILE.SOLID) {
-          solids.push({ x: col * T, y: row * T, width: T, height: T });
+        const tile = this.getTile(col, row);
+        if (isSolidTile(tile)) {
+          solids.push({ x: col * T, y: row * T, width: T, height: T, tile });
         }
       }
     }
@@ -123,7 +136,17 @@ export class TileMap {
           ctx.lineTo(x, y + T);
           ctx.closePath();
           ctx.fill();
-        }
+        } else if (tile === TILE.ICE) {
+          ctx.fillStyle = '#63b3ed';
+          ctx.fillRect(x, y, T, T);
+          ctx.fillStyle = '#ebf8ff'; // glossy ice sheen on top
+          ctx.fillRect(x, y, T, 3);
+        } else if (tile === TILE.SNOW) {
+          ctx.fillStyle = '#718096';
+          ctx.fillRect(x, y, T, T);
+          ctx.fillStyle = '#f7fafc'; // thick snow cap
+          ctx.fillRect(x, y, T, 5);
+        } 
       }
     }
   }

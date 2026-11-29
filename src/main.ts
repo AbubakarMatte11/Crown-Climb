@@ -1,5 +1,5 @@
 import './style.css';
-import { GAME_CONFIG } from './config/constants';
+import { BIOME_PHYSICS, GAME_CONFIG } from './config/constants';
 import { GameLoop } from './engine/GameLoop';
 import { InputManager } from './engine/InputManager';
 import { SaveManager } from './engine/SaveManager';
@@ -7,14 +7,16 @@ import { SoundManager } from './engine/SoundManager';
 import { Camera } from './game/Camera';
 import { rectsOverlap } from './game/collision';
 import { createKnightSpriteSheet } from './game/createKnightSpriteSheet';
+import { PauseMenu } from './game/PauseMenu';
 import { Player } from './game/Player';
+import { SceneryRenderer } from './game/SceneryRenderer';
 import { TEST_TOWER_ASCII } from './game/testTower';
 import { TileMap } from './game/TileMap';
 import type { Rect } from './game/types';
+import { WindSystem } from './game/WindSystem';
 
-type GameScreen = 'title' | 'playing' | 'victory';
+type GameScreen = 'title' | 'playing' | 'paused' | 'victory';
 
-// Golden crown sitting on Floor 3's top summit platform (row 4, cols 12-17)
 const SUMMIT_GOAL: Rect = {
   x: 228,
   y: 44,
@@ -36,7 +38,6 @@ function initCanvas(): {
   if (!(canvas instanceof HTMLCanvasElement)) {
     throw new Error('Fatal: #game-canvas element not found.');
   }
-
   canvas.width = GAME_CONFIG.VIRTUAL_WIDTH;
   canvas.height = GAME_CONFIG.VIRTUAL_HEIGHT;
 
@@ -44,7 +45,6 @@ function initCanvas(): {
   if (!ctx) {
     throw new Error('Fatal: 2D rendering context unavailable.');
   }
-
   ctx.imageSmoothingEnabled = false;
   return { canvas, ctx };
 }
@@ -56,7 +56,6 @@ function drawSummitCrown(ctx: CanvasRenderingContext2D): void {
   ctx.fillRect(x + 2, y + 4, 4, 6);
   ctx.fillRect(x + 10, y + 2, 4, 8);
   ctx.fillRect(x + 18, y + 4, 4, 6);
-  // Ruby gem
   ctx.fillStyle = '#e53e3e';
   ctx.fillRect(x + 10, y + 12, 4, 4);
 }
@@ -66,10 +65,25 @@ function bootstrap(): void {
   const input = new InputManager();
   const sound = new SoundManager();
   const saveManager = new SaveManager();
+  const pauseMenu = new PauseMenu();
+  const scenery = new SceneryRenderer();
   const knightSheet = createKnightSpriteSheet();
 
   const tileMap = new TileMap(TEST_TOWER_ASCII);
   const camera = new Camera(tileMap.totalScreens);
+
+  // Place alternating wind across Floor 4 (Screen index 1: y = 352..704)
+  const windSystem = new WindSystem([
+    {
+      rect: {
+        x: 16,
+        y: GAME_CONFIG.VIRTUAL_HEIGHT,
+        width: GAME_CONFIG.VIRTUAL_WIDTH - 32,
+        height: GAME_CONFIG.VIRTUAL_HEIGHT,
+      },
+      forceX: BIOME_PHYSICS.WIND_STRENGTH,
+    },
+  ]);
 
   const spawnX = 232;
   const spawnY =
@@ -77,6 +91,7 @@ function bootstrap(): void {
 
   let screen: GameScreen = 'title';
   let elapsedSeconds = 0;
+  let visualClock = 0;
 
   const persistProgress = (): void => {
     saveManager.save({
@@ -98,7 +113,6 @@ function bootstrap(): void {
     persistProgress
   );
 
-  // Restore saved progress if available
   const saved = saveManager.load();
   if (saved) {
     player.x = saved.x;
@@ -118,17 +132,42 @@ function bootstrap(): void {
     screen = 'playing';
   };
 
+  // Menu & Escape key handling
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
-    if (e.code === 'KeyM') {
-      sound.toggleMute();
-    } else if (e.code === 'KeyR' && screen !== 'title') {
+
+    if (screen === 'playing' && e.code === 'Escape') {
+      pauseMenu.open();
+      screen = 'paused';
+      return;
+    }
+
+    if (screen === 'paused') {
+      const action = pauseMenu.handleKeyDown(e.code);
+      if (action === 'resume') {
+        screen = 'playing';
+      } else if (action === 'toggle_mute') {
+        sound.toggleMute();
+      } else if (action === 'save') {
+        persistProgress();
+        pauseMenu.showFeedback('Progress Saved!');
+      } else if (action === 'reset') {
+        resetRun();
+      } else if (action === 'title') {
+        persistProgress();
+        screen = 'title';
+      }
+      return;
+    }
+
+    if (screen === 'victory' && (e.code === 'KeyR' || e.code === 'Enter')) {
       resetRun();
     }
   });
 
   const update = (dt: number): void => {
     input.update();
+    visualClock += dt;
 
     if (screen === 'title') {
       if (input.wasJustPressed('jump')) {
@@ -137,12 +176,14 @@ function bootstrap(): void {
       return;
     }
 
-    if (screen === 'victory') {
+    if (screen === 'paused' || screen === 'victory') {
       return;
     }
 
     elapsedSeconds += dt;
-    player.update(dt, input, tileMap);
+    windSystem.update(dt);
+    const windForce = windSystem.getForceAt(player.getBounds());
+    player.update(dt, input, tileMap, windForce);
     camera.follow(player.centerY);
 
     if (rectsOverlap(player.getBounds(), SUMMIT_GOAL)) {
@@ -153,32 +194,44 @@ function bootstrap(): void {
   };
 
   const render = (): void => {
-    ctx.fillStyle = '#1a1f2c';
-    ctx.fillRect(0, 0, GAME_CONFIG.VIRTUAL_WIDTH, GAME_CONFIG.VIRTUAL_HEIGHT);
+    // 1. Per-floor background scenery
+    scenery.render(ctx, camera.floorNumber, visualClock);
 
-    // Draw world behind every screen
+    // 2. World-space tilemap, wind streaks, crown, and player
     ctx.save();
     ctx.translate(0, -camera.y);
     tileMap.render(ctx, camera.y);
+    windSystem.render(ctx, camera.y);
     drawSummitCrown(ctx);
     player.render(ctx);
     ctx.restore();
 
+    // 3. HUD when playing
     if (screen === 'playing') {
+      const windPhase = windSystem.getPhase();
+      const windHud =
+        camera.floorNumber === 4
+          ? ` | WIND: ${windPhase === 'right' ? '>>>' : windPhase === 'left' ? '<<<' : 'CALM'}`
+          : '';
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '10px monospace';
       ctx.fillText(
-        `FL ${camera.floorNumber}/${tileMap.totalScreens} | TIME ${formatTime(elapsedSeconds)} | JUMPS ${player.jumps} | FALLS ${player.falls}`,
-        20,
+        `FL ${camera.floorNumber}/${tileMap.totalScreens} | ${formatTime(elapsedSeconds)} | J:${player.jumps} F:${player.falls}${windHud} | [ESC] Menu`,
+        16,
         24
       );
       return;
     }
 
-    // Semi-transparent overlay for Title and Victory screens
+    // 4. Pause menu overlay
+    if (screen === 'paused') {
+      pauseMenu.render(ctx, sound.muted);
+      return;
+    }
+
+    // 5. Title & Victory overlays
     ctx.fillStyle = 'rgba(13, 15, 20, 0.78)';
     ctx.fillRect(0, 0, GAME_CONFIG.VIRTUAL_WIDTH, GAME_CONFIG.VIRTUAL_HEIGHT);
-
     ctx.textAlign = 'center';
     const cx = GAME_CONFIG.VIRTUAL_WIDTH / 2;
 
@@ -186,16 +239,14 @@ function bootstrap(): void {
       ctx.fillStyle = '#ecc94b';
       ctx.font = 'bold 28px monospace';
       ctx.fillText('CROWN CLIMB', cx, 120);
-
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '12px monospace';
       ctx.fillText('A / D or Arrows: Move   |   SPACE: Hold to Jump', cx, 165);
-      ctx.fillText('M: Mute Audio   |   R: Reset Run', cx, 185);
-
+      ctx.fillText('ESC: Pause / Save / Mute / Reset', cx, 185);
       ctx.fillStyle = '#68d391';
       ctx.font = 'bold 14px monospace';
       ctx.fillText(
-        saved ? 'PRESS SPACE TO CONTINUE' : 'PRESS SPACE TO START',
+        saveManager.load() ? 'PRESS SPACE TO CONTINUE' : 'PRESS SPACE TO START',
         cx,
         235
       );
@@ -203,16 +254,14 @@ function bootstrap(): void {
       ctx.fillStyle = '#ecc94b';
       ctx.font = 'bold 26px monospace';
       ctx.fillText('SUMMIT REACHED!', cx, 115);
-
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '13px monospace';
       ctx.fillText(`TIME:  ${formatTime(elapsedSeconds)}`, cx, 165);
       ctx.fillText(`JUMPS: ${player.jumps}`, cx, 188);
       ctx.fillText(`FALLS: ${player.falls}`, cx, 211);
-
       ctx.fillStyle = '#68d391';
       ctx.font = 'bold 13px monospace';
-      ctx.fillText('PRESS R TO PLAY AGAIN', cx, 260);
+      ctx.fillText('PRESS ENTER OR R TO PLAY AGAIN', cx, 260);
     }
 
     ctx.textAlign = 'left';
