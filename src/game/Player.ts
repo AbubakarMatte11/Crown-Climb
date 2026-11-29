@@ -1,8 +1,30 @@
 import { PLAYER_PHYSICS } from '../config/constants';
+import { Animator, type AnimationClip } from '../engine/Animator';
 import type { InputManager } from '../engine/InputManager';
+import type { SoundManager } from '../engine/SoundManager';
+import type { SpriteSheet } from '../engine/SpriteSheet';
 import { rectsOverlap } from './collision';
 import type { TileMap } from './TileMap';
 import { TILE, type FacingDirection, type PlayerState, type Rect } from './types';
+
+type PlayerAnim =
+  | 'idle'
+  | 'walk'
+  | 'charge'
+  | 'jump'
+  | 'fall'
+  | 'bounce'
+  | 'splat';
+
+const PLAYER_CLIPS: Record<PlayerAnim, AnimationClip> = {
+  idle: { frames: [0], fps: 1, loop: true },
+  walk: { frames: [1, 2], fps: 8, loop: true },
+  charge: { frames: [3], fps: 1, loop: false },
+  jump: { frames: [4], fps: 1, loop: false },
+  fall: { frames: [5], fps: 1, loop: false },
+  bounce: { frames: [6], fps: 1, loop: false },
+  splat: { frames: [7], fps: 1, loop: false },
+};
 
 export class Player {
   public x: number;
@@ -18,8 +40,14 @@ export class Player {
   private chargeTimer = 0;
   private splatTimer = 0;
   private hasBounced = false;
+  private readonly animator = new Animator<PlayerAnim>(PLAYER_CLIPS, 'idle');
 
-  constructor(startX: number, startY: number) {
+  constructor(
+    startX: number,
+    startY: number,
+    private readonly spriteSheet: SpriteSheet,
+    private readonly sound: SoundManager
+  ) {
     this.x = startX;
     this.y = startY;
   }
@@ -43,7 +71,6 @@ export class Player {
         break;
       case 'airborne':
       case 'sliding':
-        // No player control while airborne or sliding down a slope
         break;
       case 'splat':
         this.handleSplatState(dt);
@@ -51,47 +78,52 @@ export class Player {
     }
 
     this.applyPhysicsAndCollisions(dt, tileMap);
+    this.syncAnimation(dt);
   }
 
   public render(ctx: CanvasRenderingContext2D): void {
-    const drawX = Math.round(this.x);
-    let drawY = Math.round(this.y);
-    let drawHeight: number = this.height;
-    let drawWidth: number = this.width;
+    // Anchor 24x24 sprite to bottom-center of the 16x24 physics hitbox
+    const spriteX = this.x - (this.spriteSheet.frameWidth - this.width) / 2;
+    const spriteY = this.y + this.height - this.spriteSheet.frameHeight;
+
+    this.spriteSheet.drawFrame(
+      ctx,
+      this.animator.currentFrame,
+      spriteX,
+      spriteY,
+      this.facing === -1
+    );
 
     if (this.state === 'charging') {
-      const squash = Math.round(this.chargeRatio * 8);
-      drawHeight = this.height - squash;
-      drawY += squash;
-      ctx.fillStyle = '#f6ad55';
-    } else if (this.state === 'splat') {
-      drawHeight = 10;
-      drawWidth = this.width + 6;
-      drawY += this.height - drawHeight;
-      ctx.fillStyle = '#e53e3e';
-    } else if (this.state === 'sliding') {
-      ctx.fillStyle = '#d6bcfa'; // lavender while sliding on slope
-    } else if (this.state === 'airborne') {
-      ctx.fillStyle = this.hasBounced ? '#fc8181' : '#63b3ed';
-    } else {
-      ctx.fillStyle = '#4fd1c5';
-    }
-
-    const xOffset = Math.round((this.width - drawWidth) / 2);
-    ctx.fillRect(drawX + xOffset, drawY, drawWidth, drawHeight);
-
-    if (this.state !== 'splat') {
-      ctx.fillStyle = '#0d0f14';
-      const eyeX = this.facing === 1 ? drawX + this.width - 5 : drawX + 2;
-      ctx.fillRect(eyeX, drawY + 4, 3, 3);
-    }
-
-    if (this.state === 'charging') {
+      const barX = Math.round(this.x);
+      const barY = Math.round(this.y) - 6;
       ctx.fillStyle = '#2d3748';
-      ctx.fillRect(drawX, drawY - 7, this.width, 3);
+      ctx.fillRect(barX, barY, this.width, 3);
       ctx.fillStyle = '#f6e05e';
-      ctx.fillRect(drawX, drawY - 7, Math.round(this.width * this.chargeRatio), 3);
+      ctx.fillRect(barX, barY, Math.round(this.width * this.chargeRatio), 3);
     }
+  }
+
+  private syncAnimation(dt: number): void {
+    if (this.state === 'splat') {
+      this.animator.play('splat');
+    } else if (this.state === 'charging') {
+      this.animator.play('charge');
+    } else if (this.state === 'walking') {
+      this.animator.play('walk');
+    } else if (this.state === 'sliding') {
+      this.animator.play('fall');
+    } else if (this.state === 'airborne') {
+      if (this.hasBounced) {
+        this.animator.play('bounce');
+      } else {
+        this.animator.play(this.vy < 0 ? 'jump' : 'fall');
+      }
+    } else {
+      this.animator.play('idle');
+    }
+
+    this.animator.update(dt);
   }
 
   private handleGroundedState(input: InputManager): void {
@@ -155,6 +187,7 @@ export class Player {
     this.chargeTimer = 0;
     this.hasBounced = false;
     this.state = 'airborne';
+    this.sound.play('jump');
   }
 
   private handleSplatState(dt: number): void {
@@ -167,7 +200,6 @@ export class Player {
   }
 
   private applyPhysicsAndCollisions(dt: number, tileMap: TileMap): void {
-    // 1. Move X and resolve solid horizontal collisions
     this.x += this.vx * dt;
     const xSolids = tileMap.getSolidRectsNear(this.getBounds());
     for (const solid of xSolids) {
@@ -182,13 +214,13 @@ export class Player {
       if (this.state === 'airborne') {
         this.vx = -this.vx * PLAYER_PHYSICS.WALL_BOUNCE_RESTITUTION;
         this.hasBounced = true;
+        this.sound.play('bounce');
       } else {
         this.vx = 0;
       }
       break;
     }
 
-    // 2. Apply gravity, move Y, and resolve solid vertical collisions
     this.vy = Math.min(
       this.vy + PLAYER_PHYSICS.GRAVITY * dt,
       PLAYER_PHYSICS.MAX_FALL_SPEED
@@ -215,8 +247,10 @@ export class Player {
           ) {
             this.state = 'splat';
             this.splatTimer = PLAYER_PHYSICS.SPLAT_DURATION;
+            this.sound.play('splat');
           } else {
             this.state = 'idle';
+            this.sound.play('land');
           }
         }
       } else if (this.vy < 0) {
@@ -226,10 +260,8 @@ export class Player {
       break;
     }
 
-    // 3. Resolve 45-degree slopes when falling or sliding downward
     const onSlope = this.resolveSlopes(tileMap);
 
-    // 4. Transition to airborne if we walked or slid off an edge
     if (!grounded && !onSlope && this.state !== 'airborne') {
       this.chargeTimer = 0;
       this.state = 'airborne';
@@ -237,14 +269,13 @@ export class Player {
   }
 
   private resolveSlopes(tileMap: TileMap): boolean {
-    if (this.vy < 0) return false; // Never snap upward when jumping into underside
+    if (this.vy < 0) return false;
 
     const slopes = tileMap.getSlopeTilesNear(this.getBounds());
     const feetY = this.y + this.height;
 
     for (const slope of slopes) {
       const isRightSlope = slope.type === TILE.SLOPE_RIGHT;
-      // Right foot hits '/' first; left foot hits '\' first
       const probeX = isRightSlope ? this.x + this.width : this.x;
 
       if (probeX < slope.x || probeX > slope.x + slope.size) continue;
@@ -254,7 +285,6 @@ export class Player {
         ? slope.y + slope.size - relX
         : slope.y + relX;
 
-      // Only catch the player if their feet reached the ramp surface from above
       if (feetY >= surfaceY - 2 && feetY <= slope.y + slope.size + 4) {
         this.y = surfaceY - this.height;
         const slideDir: FacingDirection = isRightSlope ? -1 : 1;

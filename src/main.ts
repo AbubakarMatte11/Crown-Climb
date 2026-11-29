@@ -2,7 +2,9 @@ import './style.css';
 import { GAME_CONFIG } from './config/constants';
 import { GameLoop } from './engine/GameLoop';
 import { InputManager } from './engine/InputManager';
+import { SoundManager } from './engine/SoundManager';
 import { Camera } from './game/Camera';
+import { createKnightSpriteSheet } from './game/createKnightSpriteSheet';
 import { Player } from './game/Player';
 import { TEST_TOWER_ASCII } from './game/testTower';
 import { TileMap } from './game/TileMap';
@@ -31,14 +33,25 @@ function initCanvas(): {
 function bootstrap(): void {
   const { ctx } = initCanvas();
   const input = new InputManager();
+  const sound = new SoundManager();
+  const knightSheet = createKnightSpriteSheet();
+
+  // Later, to use your own Aseprite/Piskel PNG, swap the line above with:
+  // const knightSheet = await SpriteSheet.load('/assets/knight.png', 24, 24);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyM' && !e.repeat) {
+      sound.toggleMute();
+    }
+  });
+
   const tileMap = new TileMap(TEST_TOWER_ASCII);
   const camera = new Camera(tileMap.totalScreens);
 
-  // Spawn near the bottom floor of Screen 2 (Floor 1)
   const spawnX = 232;
   const spawnY =
     tileMap.rows * GAME_CONFIG.TILE_SIZE - GAME_CONFIG.TILE_SIZE - 24;
-  const player = new Player(spawnX, spawnY);
+  const player = new Player(spawnX, spawnY, knightSheet, sound);
 
   const update = (dt: number): void => {
     input.update();
@@ -50,18 +63,16 @@ function bootstrap(): void {
     ctx.fillStyle = '#1a1f2c';
     ctx.fillRect(0, 0, GAME_CONFIG.VIRTUAL_WIDTH, GAME_CONFIG.VIRTUAL_HEIGHT);
 
-    // Apply screen-snapping camera transform for world space
     ctx.save();
     ctx.translate(0, -camera.y);
     tileMap.render(ctx, camera.y);
     player.render(ctx);
     ctx.restore();
 
-    // Screen-space debug HUD (fixed to top-left of viewport)
     ctx.fillStyle = '#e2e8f0';
     ctx.font = '10px monospace';
     ctx.fillText(
-      `FLOOR: ${camera.floorNumber}/${tileMap.totalScreens} | STATE: ${player.state.toUpperCase()}`,
+      `FLOOR: ${camera.floorNumber}/${tileMap.totalScreens} | STATE: ${player.state.toUpperCase()} | SFX [M]: ${sound.muted ? 'OFF' : 'ON'}`,
       24,
       28
     );
