@@ -2,21 +2,10 @@ import './style.css';
 import { GAME_CONFIG } from './config/constants';
 import { GameLoop } from './engine/GameLoop';
 import { InputManager } from './engine/InputManager';
+import { Camera } from './game/Camera';
 import { Player } from './game/Player';
-import type { Rect } from './game/types';
-
-const TEST_SOLIDS: readonly Rect[] = [
-  // Room boundaries (16px thick walls and floor)
-  { x: 0, y: 344, width: 480, height: 16 }, // Floor
-  { x: 0, y: 0, width: 16, height: 360 }, // Left wall
-  { x: 464, y: 0, width: 16, height: 360 }, // Right wall
-  { x: 0, y: 0, width: 480, height: 16 }, // Ceiling
-
-  // Graybox test platforms to climb and drop from
-  { x: 80, y: 264, width: 112, height: 16 }, // Platform 1 (low-left)
-  { x: 272, y: 192, width: 128, height: 16 }, // Platform 2 (mid-right)
-  { x: 64, y: 112, width: 128, height: 16 }, // Platform 3 (high-left, drop to floor = splat!)
-];
+import { TEST_TOWER_ASCII } from './game/testTower';
+import { TileMap } from './game/TileMap';
 
 function initCanvas(): {
   canvas: HTMLCanvasElement;
@@ -42,34 +31,39 @@ function initCanvas(): {
 function bootstrap(): void {
   const { ctx } = initCanvas();
   const input = new InputManager();
-  const player = new Player(232, 320);
+  const tileMap = new TileMap(TEST_TOWER_ASCII);
+  const camera = new Camera(tileMap.totalScreens);
+
+  // Spawn near the bottom floor of Screen 2 (Floor 1)
+  const spawnX = 232;
+  const spawnY =
+    tileMap.rows * GAME_CONFIG.TILE_SIZE - GAME_CONFIG.TILE_SIZE - 24;
+  const player = new Player(spawnX, spawnY);
 
   const update = (dt: number): void => {
     input.update();
-    player.update(dt, input, TEST_SOLIDS);
+    player.update(dt, input, tileMap);
+    camera.follow(player.centerY);
   };
 
   const render = (): void => {
-    // Background
     ctx.fillStyle = '#1a1f2c';
     ctx.fillRect(0, 0, GAME_CONFIG.VIRTUAL_WIDTH, GAME_CONFIG.VIRTUAL_HEIGHT);
 
-    // Platforms
-    ctx.fillStyle = '#4a5568';
-    for (const solid of TEST_SOLIDS) {
-      ctx.fillRect(solid.x, solid.y, solid.width, solid.height);
-    }
-
-    // Player
+    // Apply screen-snapping camera transform for world space
+    ctx.save();
+    ctx.translate(0, -camera.y);
+    tileMap.render(ctx, camera.y);
     player.render(ctx);
+    ctx.restore();
 
-    // Lightweight debug HUD
+    // Screen-space debug HUD (fixed to top-left of viewport)
     ctx.fillStyle = '#e2e8f0';
     ctx.font = '10px monospace';
     ctx.fillText(
-      `STATE: ${player.state.toUpperCase()} | CHARGE: ${Math.round(player.chargeRatio * 100)}%`,
+      `FLOOR: ${camera.floorNumber}/${tileMap.totalScreens} | STATE: ${player.state.toUpperCase()}`,
       24,
-      30
+      28
     );
   };
 

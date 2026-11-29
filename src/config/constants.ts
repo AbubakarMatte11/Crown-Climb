@@ -1,8 +1,7 @@
 export const GAME_CONFIG = {
-  /** Internal virtual resolution (matches original Jump King 4:3 ratio) */
+/** Internal virtual resolution: 30 x 22 tiles at 16px each */
   VIRTUAL_WIDTH: 480,
-  VIRTUAL_HEIGHT: 360,
-  /** Base tile size in virtual pixels */
+  VIRTUAL_HEIGHT: 352,  /** Base tile size in virtual pixels */
   TILE_SIZE: 16,
   /** Fixed physics tick rate (60 updates per second) */
   FIXED_FPS: 60,
@@ -15,6 +14,7 @@ export const PLAYER_PHYSICS = {
   WIDTH: 16,
   HEIGHT: 24,
   WALK_SPEED: 75, // px/s (deliberate grounded pace)
+  SLIDE_SPEED: 130, // px/s forced 45-degree slope slide speed
   GRAVITY: 1200, // px/s^2
   MAX_FALL_SPEED: 660, // px/s terminal velocity
   MAX_CHARGE_TIME: 0.6, // seconds until automatic jump release

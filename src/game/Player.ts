@@ -1,7 +1,8 @@
 import { PLAYER_PHYSICS } from '../config/constants';
 import type { InputManager } from '../engine/InputManager';
 import { rectsOverlap } from './collision';
-import type { FacingDirection, PlayerState, Rect } from './types';
+import type { TileMap } from './TileMap';
+import { TILE, type FacingDirection, type PlayerState, type Rect } from './types';
 
 export class Player {
   public x: number;
@@ -23,11 +24,15 @@ export class Player {
     this.y = startY;
   }
 
+  public get centerY(): number {
+    return this.y + this.height / 2;
+  }
+
   public get chargeRatio(): number {
     return Math.min(1, this.chargeTimer / PLAYER_PHYSICS.MAX_CHARGE_TIME);
   }
 
-  public update(dt: number, input: InputManager, solids: readonly Rect[]): void {
+  public update(dt: number, input: InputManager, tileMap: TileMap): void {
     switch (this.state) {
       case 'idle':
       case 'walking':
@@ -37,14 +42,15 @@ export class Player {
         this.handleChargingState(dt, input);
         break;
       case 'airborne':
-        // No mid-air steering — Jump King's signature rule
+      case 'sliding':
+        // No player control while airborne or sliding down a slope
         break;
       case 'splat':
         this.handleSplatState(dt);
         break;
     }
 
-    this.applyPhysicsAndCollisions(dt, solids);
+    this.applyPhysicsAndCollisions(dt, tileMap);
   }
 
   public render(ctx: CanvasRenderingContext2D): void {
@@ -53,34 +59,33 @@ export class Player {
     let drawHeight: number = this.height;
     let drawWidth: number = this.width;
 
-    // Visual silhouette changes per FSM state
     if (this.state === 'charging') {
       const squash = Math.round(this.chargeRatio * 8);
       drawHeight = this.height - squash;
       drawY += squash;
-      ctx.fillStyle = '#f6ad55'; // amber while charging
+      ctx.fillStyle = '#f6ad55';
     } else if (this.state === 'splat') {
       drawHeight = 10;
       drawWidth = this.width + 6;
       drawY += this.height - drawHeight;
-      ctx.fillStyle = '#e53e3e'; // muted red when splatted
+      ctx.fillStyle = '#e53e3e';
+    } else if (this.state === 'sliding') {
+      ctx.fillStyle = '#d6bcfa'; // lavender while sliding on slope
     } else if (this.state === 'airborne') {
       ctx.fillStyle = this.hasBounced ? '#fc8181' : '#63b3ed';
     } else {
-      ctx.fillStyle = '#4fd1c5'; // teal when idle/walking
+      ctx.fillStyle = '#4fd1c5';
     }
 
     const xOffset = Math.round((this.width - drawWidth) / 2);
     ctx.fillRect(drawX + xOffset, drawY, drawWidth, drawHeight);
 
-    // Facing direction indicator (eye dot)
     if (this.state !== 'splat') {
       ctx.fillStyle = '#0d0f14';
       const eyeX = this.facing === 1 ? drawX + this.width - 5 : drawX + 2;
       ctx.fillRect(eyeX, drawY + 4, 3, 3);
     }
 
-    // Debug charge meter above head while charging
     if (this.state === 'charging') {
       ctx.fillStyle = '#2d3748';
       ctx.fillRect(drawX, drawY - 7, this.width, 3);
@@ -118,7 +123,6 @@ export class Player {
     this.vx = 0;
     this.chargeTimer += dt;
 
-    // Allow aiming facing direction while squatting
     const left = input.isDown('left');
     const right = input.isDown('right');
     if (left && !right) this.facing = -1;
@@ -162,10 +166,11 @@ export class Player {
     }
   }
 
-  private applyPhysicsAndCollisions(dt: number, solids: readonly Rect[]): void {
-    // 1. Move and resolve X axis first
+  private applyPhysicsAndCollisions(dt: number, tileMap: TileMap): void {
+    // 1. Move X and resolve solid horizontal collisions
     this.x += this.vx * dt;
-    for (const solid of solids) {
+    const xSolids = tileMap.getSolidRectsNear(this.getBounds());
+    for (const solid of xSolids) {
       if (!rectsOverlap(this.getBounds(), solid)) continue;
 
       if (this.vx > 0) {
@@ -183,7 +188,7 @@ export class Player {
       break;
     }
 
-    // 2. Apply gravity, then move and resolve Y axis
+    // 2. Apply gravity, move Y, and resolve solid vertical collisions
     this.vy = Math.min(
       this.vy + PLAYER_PHYSICS.GRAVITY * dt,
       PLAYER_PHYSICS.MAX_FALL_SPEED
@@ -191,7 +196,8 @@ export class Player {
     this.y += this.vy * dt;
 
     let grounded = false;
-    for (const solid of solids) {
+    const ySolids = tileMap.getSolidRectsNear(this.getBounds());
+    for (const solid of ySolids) {
       if (!rectsOverlap(this.getBounds(), solid)) continue;
 
       if (this.vy > 0) {
@@ -200,10 +206,13 @@ export class Player {
         this.vy = 0;
         grounded = true;
 
-        if (this.state === 'airborne') {
+        if (this.state === 'airborne' || this.state === 'sliding') {
           this.vx = 0;
           this.hasBounced = false;
-          if (impactVy >= PLAYER_PHYSICS.SPLAT_FALL_VELOCITY) {
+          if (
+            this.state === 'airborne' &&
+            impactVy >= PLAYER_PHYSICS.SPLAT_FALL_VELOCITY
+          ) {
             this.state = 'splat';
             this.splatTimer = PLAYER_PHYSICS.SPLAT_DURATION;
           } else {
@@ -217,11 +226,49 @@ export class Player {
       break;
     }
 
-    // Walked off a ledge without jumping
-    if (!grounded && this.state !== 'airborne') {
+    // 3. Resolve 45-degree slopes when falling or sliding downward
+    const onSlope = this.resolveSlopes(tileMap);
+
+    // 4. Transition to airborne if we walked or slid off an edge
+    if (!grounded && !onSlope && this.state !== 'airborne') {
       this.chargeTimer = 0;
       this.state = 'airborne';
     }
+  }
+
+  private resolveSlopes(tileMap: TileMap): boolean {
+    if (this.vy < 0) return false; // Never snap upward when jumping into underside
+
+    const slopes = tileMap.getSlopeTilesNear(this.getBounds());
+    const feetY = this.y + this.height;
+
+    for (const slope of slopes) {
+      const isRightSlope = slope.type === TILE.SLOPE_RIGHT;
+      // Right foot hits '/' first; left foot hits '\' first
+      const probeX = isRightSlope ? this.x + this.width : this.x;
+
+      if (probeX < slope.x || probeX > slope.x + slope.size) continue;
+
+      const relX = probeX - slope.x;
+      const surfaceY = isRightSlope
+        ? slope.y + slope.size - relX
+        : slope.y + relX;
+
+      // Only catch the player if their feet reached the ramp surface from above
+      if (feetY >= surfaceY - 2 && feetY <= slope.y + slope.size + 4) {
+        this.y = surfaceY - this.height;
+        const slideDir: FacingDirection = isRightSlope ? -1 : 1;
+        this.vx = slideDir * PLAYER_PHYSICS.SLIDE_SPEED;
+        this.vy = PLAYER_PHYSICS.SLIDE_SPEED;
+        this.facing = slideDir;
+        this.chargeTimer = 0;
+        this.hasBounced = false;
+        this.state = 'sliding';
+        return true;
+      }
+    }
+
+    return false;
   }
 
   private getBounds(): Rect {
