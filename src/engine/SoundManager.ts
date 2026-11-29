@@ -1,5 +1,4 @@
-export type SoundEffect = 'jump' | 'land' | 'bounce' | 'splat';
-
+export type SoundEffect = 'jump' | 'land' | 'bounce' | 'splat' | 'victory';
 export class SoundManager {
   private ctx: AudioContext | null = null;
   public muted = false;
@@ -33,6 +32,11 @@ export class SoundManager {
       case 'splat':
         this.playTone(ctx, 'sawtooth', 120, 42, 0.2, 0.16, now);
         this.playNoiseBurst(ctx, 0.18, 0.14, now);
+        break;
+      case 'victory':
+        this.playTone(ctx, 'square', 523.25, 523.25, 0.12, 0.08, now);
+        this.playTone(ctx, 'square', 659.25, 659.25, 0.12, 0.08, now + 0.12);
+        this.playTone(ctx, 'square', 783.99, 1046.5, 0.28, 0.1, now + 0.24);
         break;
     }
   }

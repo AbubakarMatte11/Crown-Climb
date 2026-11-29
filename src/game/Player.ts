@@ -42,14 +42,32 @@ export class Player {
   private hasBounced = false;
   private readonly animator = new Animator<PlayerAnim>(PLAYER_CLIPS, 'idle');
 
+  public jumps = 0;
+  public falls = 0;
+
   constructor(
     startX: number,
     startY: number,
     private readonly spriteSheet: SpriteSheet,
-    private readonly sound: SoundManager
+    private readonly sound: SoundManager,
+    private readonly onLand?: () => void
   ) {
     this.x = startX;
     this.y = startY;
+  }
+
+  public reset(startX: number, startY: number): void {
+    this.x = startX;
+    this.y = startY;
+    this.vx = 0;
+    this.vy = 0;
+    this.state = 'idle';
+    this.facing = 1;
+    this.chargeTimer = 0;
+    this.splatTimer = 0;
+    this.hasBounced = false;
+    this.jumps = 0;
+    this.falls = 0;
   }
 
   public get centerY(): number {
@@ -188,6 +206,7 @@ export class Player {
     this.hasBounced = false;
     this.state = 'airborne';
     this.sound.play('jump');
+    this.jumps++;
   }
 
   private handleSplatState(dt: number): void {
@@ -247,11 +266,13 @@ export class Player {
           ) {
             this.state = 'splat';
             this.splatTimer = PLAYER_PHYSICS.SPLAT_DURATION;
+            this.falls++;
             this.sound.play('splat');
           } else {
             this.state = 'idle';
             this.sound.play('land');
           }
+          this.onLand?.();
         }
       } else if (this.vy < 0) {
         this.y = solid.y + solid.height;
@@ -301,7 +322,7 @@ export class Player {
     return false;
   }
 
-  private getBounds(): Rect {
+  public getBounds(): Rect {
     return {
       x: this.x,
       y: this.y,
