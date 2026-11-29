@@ -69,6 +69,7 @@ export class InputManager {
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (event.target instanceof HTMLInputElement) return;
     if (PREVENT_DEFAULT_CODES.has(event.code)) {
       event.preventDefault();
     }

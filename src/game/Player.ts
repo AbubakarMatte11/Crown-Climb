@@ -76,6 +76,16 @@ export class Player {
     this.falls = 0;
     this.groundSurface = 'normal';
   }
+  public teleport(targetX: number, targetY: number): void {
+    this.x = targetX;
+    this.y = targetY;
+    this.vx = 0;
+    this.vy = 0;
+    this.chargeTimer = 0;
+    this.splatTimer = 0;
+    this.hasBounced = false;
+    this.state = 'airborne';
+  }
 
   public get centerY(): number {
     return this.y + this.height / 2;

@@ -8,6 +8,7 @@ export interface SaveData {
   jumps: number;
   falls: number;
   elapsedSeconds: number;
+  screenIndex: number;
 }
 
 const SAVE_KEY = 'jump_clone_save_v1';
@@ -47,6 +48,7 @@ export class SaveManager {
     const d = value as Record<string, unknown>;
     return (
       d.version === 1 &&
+      typeof d.screenIndex === 'number' &&
       typeof d.x === 'number' &&
       typeof d.y === 'number' &&
       (d.facing === -1 || d.facing === 1) &&

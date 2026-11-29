@@ -10,12 +10,13 @@ import { createKnightSpriteSheet } from './game/createKnightSpriteSheet';
 import { PauseMenu } from './game/PauseMenu';
 import { Player } from './game/Player';
 import { SceneryRenderer } from './game/SceneryRenderer';
+import { CheatManager } from './game/CheatManager';
 import { TEST_TOWER_ASCII } from './game/testTower';
 import { TileMap } from './game/TileMap';
 import type { Rect } from './game/types';
 import { WindSystem } from './game/WindSystem';
 
-type GameScreen = 'title' | 'playing' | 'paused' | 'victory';
+type GameScreen = 'title' | 'playing' | 'paused' | 'teleport' | 'victory';
 
 const SUMMIT_GOAL: Rect = {
   x: 228,
@@ -68,9 +69,47 @@ function bootstrap(): void {
   const pauseMenu = new PauseMenu();
   const scenery = new SceneryRenderer();
   const knightSheet = createKnightSpriteSheet();
+  const cheats = new CheatManager();
 
   const tileMap = new TileMap(TEST_TOWER_ASCII);
   const camera = new Camera(tileMap.totalScreens);
+const teleportModal = document.getElementById('teleport-modal') as HTMLDivElement;
+const teleportForm = document.getElementById('teleport-form') as HTMLFormElement;
+const teleportHint = document.getElementById('teleport-hint') as HTMLParagraphElement;
+const teleportInput = document.getElementById('teleport-input') as HTMLInputElement;
+const teleportCancel = document.getElementById('teleport-cancel') as HTMLButtonElement;
+
+const openTeleportModal = (): void => {
+  const worldHeight = tileMap.rows * GAME_CONFIG.TILE_SIZE;
+  teleportHint.textContent = `Current: (${Math.round(player.x)}, ${Math.round(player.y)}) | X: 16..448, Y: 16..${worldHeight - 40} | or f1..f${tileMap.totalScreens}`;
+  teleportInput.value = `${Math.round(player.x)}, ${Math.round(player.y)}`;
+  teleportModal.classList.remove('hidden');
+  screen = 'teleport';
+  // Focus on next tick so the 'o' from 'goto' isn't typed into the input
+  requestAnimationFrame(() => {
+    teleportInput.focus();
+    teleportInput.select();
+  });
+};
+
+const closeTeleportModal = (): void => {
+  teleportModal.classList.add('hidden');
+  teleportInput.blur();
+  screen = 'playing';
+};
+
+teleportForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const dest = cheats.parseDestination(teleportInput.value, tileMap.totalScreens);
+  if (dest) {
+    player.teleport(dest.x, dest.y);
+    camera.follow(player.centerY);
+    persistProgress();
+  }
+  closeTeleportModal();
+});
+
+teleportCancel.addEventListener('click', closeTeleportModal);
 
   // Place alternating wind across Floor 4 (Screen index 1: y = 352..704)
   const windSystem = new WindSystem([
@@ -102,6 +141,7 @@ function bootstrap(): void {
       jumps: player.jumps,
       falls: player.falls,
       elapsedSeconds,
+      screenIndex: camera.screenIndex
     });
   };
 
@@ -141,6 +181,19 @@ function bootstrap(): void {
       screen = 'paused';
       return;
     }
+    
+    if(screen === 'teleport' && e.code === 'Escape'){
+      closeTeleportModal();
+      return;
+    }
+
+    if (screen === 'playing') {
+      const trigger = cheats.handleKey(e.key);
+      if (trigger === 'teleport') {
+        openTeleportModal();
+      }
+      return;
+    }
 
     if (screen === 'paused') {
       const action = pauseMenu.handleKeyDown(e.code);
@@ -176,7 +229,7 @@ function bootstrap(): void {
       return;
     }
 
-    if (screen === 'paused' || screen === 'victory') {
+    if (screen === 'paused' || screen === 'teleport' || screen === 'victory') {
       return;
     }
 
@@ -213,10 +266,13 @@ function bootstrap(): void {
         camera.floorNumber === 4
           ? ` | WIND: ${windPhase === 'right' ? '>>>' : windPhase === 'left' ? '<<<' : 'CALM'}`
           : '';
+      const coordsHud = cheats.showCoords
+        ? ` | (${Math.round(player.x)}, ${Math.round(player.y)})`
+        : '';
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '10px monospace';
       ctx.fillText(
-        `FL ${camera.floorNumber}/${tileMap.totalScreens} | ${formatTime(elapsedSeconds)} | J:${player.jumps} F:${player.falls}${windHud} | [ESC] Menu`,
+        `FL ${camera.floorNumber}/${tileMap.totalScreens} | ${formatTime(elapsedSeconds)} | J:${player.jumps} F:${player.falls}${windHud} | [ESC] Menu | ${coordsHud}`,
         16,
         24
       );
