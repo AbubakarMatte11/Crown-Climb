@@ -2,6 +2,21 @@ import './style.css';
 import { GAME_CONFIG } from './config/constants';
 import { GameLoop } from './engine/GameLoop';
 import { InputManager } from './engine/InputManager';
+import { Player } from './game/Player';
+import type { Rect } from './game/types';
+
+const TEST_SOLIDS: readonly Rect[] = [
+  // Room boundaries (16px thick walls and floor)
+  { x: 0, y: 344, width: 480, height: 16 }, // Floor
+  { x: 0, y: 0, width: 16, height: 360 }, // Left wall
+  { x: 464, y: 0, width: 16, height: 360 }, // Right wall
+  { x: 0, y: 0, width: 480, height: 16 }, // Ceiling
+
+  // Graybox test platforms to climb and drop from
+  { x: 80, y: 264, width: 112, height: 16 }, // Platform 1 (low-left)
+  { x: 272, y: 192, width: 128, height: 16 }, // Platform 2 (mid-right)
+  { x: 64, y: 112, width: 128, height: 16 }, // Platform 3 (high-left, drop to floor = splat!)
+];
 
 function initCanvas(): {
   canvas: HTMLCanvasElement;
@@ -27,56 +42,35 @@ function initCanvas(): {
 function bootstrap(): void {
   const { ctx } = initCanvas();
   const input = new InputManager();
-
-  // Temporary Phase 2 test block (replaced by Player class in Phase 3)
-  const box = {
-    x: GAME_CONFIG.VIRTUAL_WIDTH / 2 - 8,
-    y: GAME_CONFIG.VIRTUAL_HEIGHT / 2 - 12,
-    width: 16,
-    height: 24,
-    speed: 120, // pixels per second
-    flashTimer: 0,
-  };
+  const player = new Player(232, 320);
 
   const update = (dt: number): void => {
     input.update();
-
-    if (input.isDown('left')) {
-      box.x -= box.speed * dt;
-    }
-    if (input.isDown('right')) {
-      box.x += box.speed * dt;
-    }
-
-    // Keep inside screen bounds
-    box.x = Math.max(0, Math.min(GAME_CONFIG.VIRTUAL_WIDTH - box.width, box.x));
-
-    if (input.wasJustPressed('jump')) {
-      console.log('Jump charge started');
-    }
-    if (input.wasJustReleased('jump')) {
-      console.log('Jump released!');
-      box.flashTimer = 0.2;
-    }
-
-    if (box.flashTimer > 0) {
-      box.flashTimer = Math.max(0, box.flashTimer - dt);
-    }
+    player.update(dt, input, TEST_SOLIDS);
   };
 
   const render = (): void => {
+    // Background
     ctx.fillStyle = '#1a1f2c';
     ctx.fillRect(0, 0, GAME_CONFIG.VIRTUAL_WIDTH, GAME_CONFIG.VIRTUAL_HEIGHT);
 
-    if (box.flashTimer > 0) {
-      ctx.fillStyle = '#68d391'; // green flash on release
-    } else if (input.isDown('jump')) {
-      ctx.fillStyle = '#f6ad55'; // amber while holding jump
-    } else {
-      ctx.fillStyle = '#4fd1c5'; // default teal
+    // Platforms
+    ctx.fillStyle = '#4a5568';
+    for (const solid of TEST_SOLIDS) {
+      ctx.fillRect(solid.x, solid.y, solid.width, solid.height);
     }
 
-    ctx.fillRect(Math.round(box.x), Math.round(box.y), box.width, box.height);
+    // Player
+    player.render(ctx);
+
+    // Lightweight debug HUD
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '10px monospace';
+    ctx.fillText(
+      `STATE: ${player.state.toUpperCase()} | CHARGE: ${Math.round(player.chargeRatio * 100)}%`,
+      24,
+      30
+    );
   };
 
   const loop = new GameLoop(update, render);
