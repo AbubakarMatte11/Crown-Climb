@@ -9,8 +9,8 @@ export class WindSystem {
 
   constructor(private readonly zones: readonly WindZone[]) {}
 
-  public update(dt: number): void {
-    this.time += dt;
+  public update(_dt: number): void {
+    this.time = Date.now() / 1000;
   }
 
   /**

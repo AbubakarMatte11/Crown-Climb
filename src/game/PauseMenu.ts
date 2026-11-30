@@ -2,6 +2,7 @@ import { GAME_CONFIG } from '../config/constants';
 
 export type PauseAction =
   | 'resume'
+  | 'multiplayer'
   | 'toggle_mute'
   | 'save'
   | 'reset'
@@ -21,6 +22,7 @@ const MENU_ITEMS: readonly MenuItem[] = [
   { action: 'save', getLabel: () => 'Save Progress' },
   { action: 'reset', getLabel: () => 'Reset Run (Floor 1)' },
   { action: 'title', getLabel: () => 'Return to Title' },
+  { action: 'multiplayer', getLabel: () => 'Multiplayer Room' }
 ];
 
 export class PauseMenu {
@@ -66,7 +68,7 @@ export class PauseMenu {
 
     // Menu panel
     const panelW = 240;
-    const panelH = 216;
+    const panelH = 242;
     const panelX = cx - panelW / 2;
     const panelY = 68;
     ctx.fillStyle = '#1a202c';

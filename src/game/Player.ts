@@ -98,6 +98,14 @@ export class Player {
     return Math.min(1, this.chargeTimer / PLAYER_PHYSICS.MAX_CHARGE_TIME);
   }
 
+  public get animFrame(): number {
+    return this.animator.currentFrame;
+  }
+
+  public get currentSnowSink(): number {
+    return Math.round(this.snowSink);
+  }
+
   public update(
     dt: number,
     input: InputManager,

@@ -15,8 +15,9 @@ import { TEST_TOWER_ASCII } from './game/testTower';
 import { TileMap } from './game/TileMap';
 import type { Rect } from './game/types';
 import { WindSystem } from './game/WindSystem';
+import { MultiplayerManager } from './engine/MultiplayerManager';
 
-type GameScreen = 'title' | 'playing' | 'paused' | 'teleport' | 'victory';
+type GameScreen = 'title' | 'playing' | 'paused' | 'teleport' | 'victory' | 'multiplayer';
 
 const SUMMIT_GOAL: Rect = {
   x: 228,
@@ -70,6 +71,80 @@ function bootstrap(): void {
   const scenery = new SceneryRenderer();
   const knightSheet = createKnightSpriteSheet();
   const cheats = new CheatManager();
+  const mp = new MultiplayerManager();
+  const mpModal = document.getElementById('mp-modal') as HTMLDivElement;
+  const mpStatus = document.getElementById('mp-status') as HTMLParagraphElement;
+  const mpNameInput = document.getElementById('mp-name') as HTMLInputElement;
+  const mpCodeInput = document.getElementById('mp-code') as HTMLInputElement;
+  const mpHostBtn = document.getElementById('mp-host') as HTMLButtonElement;
+  const mpCopyBtn = document.getElementById('mp-copy') as HTMLButtonElement;
+  const mpJoinBtn = document.getElementById('mp-join') as HTMLButtonElement;
+  const mpLeaveBtn = document.getElementById('mp-leave') as HTMLButtonElement;
+  const mpCloseBtn = document.getElementById('mp-close') as HTMLButtonElement;
+
+  let screenBeforeMp: GameScreen = 'playing';
+
+  const openMpModal = (): void => {
+    screenBeforeMp = screen === 'paused' ? 'playing' : screen;
+    mpModal.classList.remove('hidden');
+    screen = 'multiplayer';
+  };
+
+  const closeMpModal = (): void => {
+    mpModal.classList.add('hidden');
+    mpNameInput.blur();
+    mpCodeInput.blur();
+    screen = screenBeforeMp === 'title' ? 'title' : 'playing';
+  };
+
+  mpHostBtn.addEventListener('click', () => {
+    void mp
+      .hostRoom(mpNameInput.value, (msg) => {
+        mpStatus.textContent = msg;
+      })
+      .then((code) => {
+        mpCodeInput.value = code;
+        mpCopyBtn.classList.remove('hidden');
+        mpLeaveBtn.classList.remove('hidden');
+      })
+      .catch(() => {});
+  });
+
+  mpCopyBtn.addEventListener('click', () => {
+    const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${mp.roomCode}`;
+    void navigator.clipboard.writeText(inviteUrl);
+    mpStatus.textContent = `Copied link for ${mp.roomCode}!`;
+  });
+
+  mpJoinBtn.addEventListener('click', () => {
+    if (!mpCodeInput.value.trim()) return;
+    void mp
+      .joinRoom(mpCodeInput.value, mpNameInput.value, (msg) => {
+        mpStatus.textContent = msg;
+      })
+      .then(() => {
+        mpLeaveBtn.classList.remove('hidden');
+        closeMpModal();
+      })
+      .catch(() => {});
+  });
+
+  mpLeaveBtn.addEventListener('click', () => {
+    mp.disconnect();
+    mpStatus.textContent = 'Left room (playing solo).';
+    mpCopyBtn.classList.add('hidden');
+    mpLeaveBtn.classList.add('hidden');
+  });
+
+  mpCloseBtn.addEventListener('click', closeMpModal);
+
+  // Auto-open modal if friend opened an invite link (?room=CROWN-4821)
+  const inviteRoom = new URLSearchParams(window.location.search).get('room');
+  if (inviteRoom) {
+    mpCodeInput.value = inviteRoom.toUpperCase();
+    mpStatus.textContent = `Invite detected! Enter your name and click Join Room.`;
+    openMpModal();
+  }
 
   const tileMap = new TileMap(TEST_TOWER_ASCII);
   const camera = new Camera(tileMap.totalScreens);
@@ -209,6 +284,8 @@ teleportCancel.addEventListener('click', closeTeleportModal);
       } else if (action === 'title') {
         persistProgress();
         screen = 'title';
+      } else if (action === 'multiplayer') {
+        openMpModal();
       }
       return;
     }
@@ -216,11 +293,32 @@ teleportCancel.addEventListener('click', closeTeleportModal);
     if (screen === 'victory' && (e.code === 'KeyR' || e.code === 'Enter')) {
       resetRun();
     }
+
+    if (screen === 'title' && e.code === 'KeyP') {
+      openMpModal();
+    }
+
+    if(screen === 'multiplayer' && e.code === 'Escape'){
+      closeMpModal();
+    }
   });
 
   const update = (dt: number): void => {
     input.update();
     visualClock += dt;
+
+    // Keep multiplayer heartbeat & ghost interpolation alive on ALL screens
+    if (mp.isConnected) {
+      mp.update(dt, {
+        x: player.x,
+        y: player.y,
+        facing: player.facing,
+        frame: player.animFrame,
+        snowSink: player.currentSnowSink,
+        floor: camera.floorNumber,
+        won: screen === 'victory',
+      });
+    }
 
     if (screen === 'title') {
       if (input.wasJustPressed('jump')) {
@@ -229,7 +327,12 @@ teleportCancel.addEventListener('click', closeTeleportModal);
       return;
     }
 
-    if (screen === 'paused' || screen === 'teleport' || screen === 'victory') {
+    if (
+      screen === 'paused' ||
+      screen === 'teleport' ||
+      screen === 'multiplayer' ||
+      screen === 'victory'
+    ) {
       return;
     }
 
@@ -256,6 +359,7 @@ teleportCancel.addEventListener('click', closeTeleportModal);
     tileMap.render(ctx, camera.y);
     windSystem.render(ctx, camera.y);
     drawSummitCrown(ctx);
+    mp.renderGhosts(ctx, knightSheet, camera.y);
     player.render(ctx);
     ctx.restore();
 
@@ -276,6 +380,7 @@ teleportCancel.addEventListener('click', closeTeleportModal);
         16,
         24
       );
+      mp.renderLeaderboard(ctx, camera.floorNumber, false);
       return;
     }
 
