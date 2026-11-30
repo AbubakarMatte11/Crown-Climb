@@ -2,18 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#0d0f14" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Crown Climb</title>
     <link
       rel="icon"
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%231a1f2c'/%3E%3Cpath d='M2 12h12V6l-3 2-3-4-3 4-3-2z' fill='%23ecc94b'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="./src/assets/mobile.css">
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
+
+    <!-- Teleport Modal -->
     <div id="teleport-modal" class="modal hidden" role="dialog" aria-modal="true">
       <form id="teleport-form" class="modal-card">
         <h2>TELEPORT</h2>
@@ -31,6 +36,7 @@
       </form>
     </div>
 
+    <!-- Multiplayer Modal -->
     <div id="mp-modal" class="modal hidden" role="dialog" aria-modal="true">
       <div class="modal-card">
         <h2>LIVE GHOST RACE</h2>
@@ -40,7 +46,7 @@
           id="mp-name"
           type="text"
           maxlength="12"
-          placeholder="Your Name (e.g. Danish)"
+          placeholder="Your Name (e.g. Knight)"
         />
 
         <div class="modal-actions">
@@ -63,23 +69,25 @@
       </div>
     </div>
 
-    <script type="module" src="/src/main.ts"></script>
+    <!-- Developer Config Drawer (populated by DevPanel.ts) -->
+    <aside id="dev-panel" class="dev-panel hidden" aria-label="Developer Config"></aside>
+
+    <!-- Mobile Touch Controls -->
     <div class="touch-controls" aria-label="Touch controls">
-      <div class="touch-group touch-group--menu">
-        <button type="button" class="touch-btn" data-code="Escape" aria-label="Menu">MENU</button>
-        <button type="button" class="touch-btn" data-code="KeyW" aria-label="Menu up">&#9650;</button>
-        <button type="button" class="touch-btn" data-code="KeyS" aria-label="Menu down">&#9660;</button>
-        <button type="button" class="touch-btn" data-code="Enter" aria-label="Select">OK</button>
+      <div class="touch-group touch-group--top">
+        <button type="button" class="touch-btn touch-btn--small" data-ui="mp" aria-label="Multiplayer">MP</button>
+        <button type="button" class="touch-btn touch-btn--small" data-ui="dev" aria-label="Dev Config">DEV</button>
+        <button type="button" class="touch-btn touch-btn--small" data-ui="menu" aria-label="Menu">MENU</button>
       </div>
       <div class="touch-group touch-group--move">
-        <button type="button" class="touch-btn" data-code="ArrowLeft" data-slide aria-label="Move left">&#9664;</button>
-        <button type="button" class="touch-btn" data-code="ArrowRight" data-slide aria-label="Move right">&#9654;</button>
+        <button type="button" class="touch-btn touch-btn--dir" data-action="left" data-slide aria-label="Move left">&#9664;</button>
+        <button type="button" class="touch-btn touch-btn--dir" data-action="right" data-slide aria-label="Move right">&#9654;</button>
       </div>
       <div class="touch-group touch-group--jump">
-        <button type="button" class="touch-btn" data-code="Space" data-slide aria-label="Jump (hold to charge)">JUMP</button>
+        <button type="button" class="touch-btn touch-btn--jump" data-action="jump" aria-label="Jump (hold to charge)">JUMP</button>
       </div>
     </div>
-    <script src="/src/assets/mobile.js" defer></script>
-    
+
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

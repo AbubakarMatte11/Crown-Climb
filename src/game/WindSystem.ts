@@ -1,4 +1,5 @@
-import { BIOME_PHYSICS, GAME_CONFIG } from '../config/constants';
+import { GAME_CONFIG } from '../config/constants';
+import { devConfig } from '../config/devConfig';
 import { rectsOverlap } from './collision';
 import type { Rect, WindZone } from './types';
 
@@ -6,25 +7,38 @@ export type WindPhase = 'right' | 'left' | 'calm';
 
 export class WindSystem {
   private time = 0;
+  private clockOffsetSeconds = 0;
+  private zones: WindZone[];
 
-  constructor(private readonly zones: readonly WindZone[]) {}
-
-  public update(_dt: number): void {
-    this.time = Date.now() / 1000;
+  constructor(zones: readonly WindZone[]) {
+    this.zones = [...zones];
   }
 
-  /**
-   * 4-phase loop:
-   * 1. Blow Left -> Right (+1)
-   * 2. Calm (0)
-   * 3. Blow Right -> Left (-1)
-   * 4. Calm (0)
-   */
+  public setZones(zones: readonly WindZone[]): void {
+    this.zones = [...zones];
+  }
+
+  public getZones(): readonly WindZone[] {
+    return this.zones;
+  }
+
+  /** Aligns gust timing with the multiplayer room host */
+  public setClockOffsetMs(offsetMs: number): void {
+    this.clockOffsetSeconds = offsetMs / 1000;
+  }
+
+  public update(_dt: number): void {
+    this.time = Date.now() / 1000 + this.clockOffsetSeconds;
+  }
+
   public getPhase(): WindPhase {
-    const blow = BIOME_PHYSICS.WIND_BLOW_DURATION;
-    const calm = BIOME_PHYSICS.WIND_CALM_DURATION;
+    if (devConfig.cheats.disableWind || devConfig.physics.windStrength <= 0) {
+      return 'calm';
+    }
+    const blow = Math.max(0.2, devConfig.physics.windBlowDuration);
+    const calm = Math.max(0.1, devConfig.physics.windCalmDuration);
     const cycleLength = (blow + calm) * 2;
-    const t = this.time % cycleLength;
+    const t = ((this.time % cycleLength) + cycleLength) % cycleLength;
 
     if (t < blow) return 'right';
     if (t < blow + calm) return 'calm';
@@ -39,7 +53,7 @@ export class WindSystem {
     const direction = phase === 'right' ? 1 : -1;
     for (const zone of this.zones) {
       if (rectsOverlap(bounds, zone.rect)) {
-        return Math.abs(zone.forceX) * direction;
+        return devConfig.physics.windStrength * direction;
       }
     }
     return 0;
@@ -47,7 +61,7 @@ export class WindSystem {
 
   public render(ctx: CanvasRenderingContext2D, cameraY: number): void {
     const phase = this.getPhase();
-    if (phase === 'calm') return; // Visually clear static pause between gusts
+    if (phase === 'calm') return;
 
     const dir = phase === 'right' ? 1 : -1;
     const viewport: Rect = {
@@ -57,22 +71,30 @@ export class WindSystem {
       height: GAME_CONFIG.VIRTUAL_HEIGHT,
     };
 
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.38)';
+    ctx.save();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.42)';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 1.2;
 
     for (const zone of this.zones) {
       if (!rectsOverlap(viewport, zone.rect)) continue;
 
-      const speed = Math.abs(zone.forceX) * 1.25;
-      const streakCount = 16;
+      const speed = Math.max(60, devConfig.physics.windStrength * 1.35);
+      const streakCount = 18;
 
       for (let i = 0; i < streakCount; i++) {
         const rawX = (i * 73 + this.time * speed * dir) % zone.rect.width;
         const wrappedX = rawX < 0 ? rawX + zone.rect.width : rawX;
         const y = zone.rect.y + ((i * 53) % zone.rect.height);
-        const length = 14 + (i % 3) * 8;
+        const length = 16 + (i % 3) * 9;
 
-        ctx.fillRect(Math.round(zone.rect.x + wrappedX), Math.round(y), length, 1);
+        const x0 = zone.rect.x + wrappedX;
+        ctx.beginPath();
+        ctx.moveTo(x0, y);
+        ctx.lineTo(x0 + length * dir, y + Math.sin(this.time * 4 + i) * 1.4);
+        ctx.stroke();
       }
     }
+    ctx.restore();
   }
 }

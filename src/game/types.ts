@@ -33,6 +33,7 @@ export type TileType = (typeof TILE)[keyof typeof TILE];
 export interface SolidTile extends Rect {
   tile: TileType;
 }
+
 export interface SlopeTile {
   x: number;
   y: number;
