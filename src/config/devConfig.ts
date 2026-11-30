@@ -1,6 +1,6 @@
 import { BIOME_PHYSICS, PLAYER_PHYSICS } from './constants';
 
-export type EditorBrush = '.' | '#' | '/' | '\\' | 'I' | 'S' | 'TP';
+export type EditorBrush = '.' | '#' | '/' | '\\' | 'I' | 'S' | 'D' | 'H' | 'W' | 'TP';
 
 export interface DevPhysicsConfig {
   walkSpeed: number;
@@ -54,7 +54,7 @@ export interface DevConfig {
 }
 
 const DEV_STORAGE_KEY = 'crown_climb_dev_config_v1';
-const CUSTOM_TOWER_KEY = 'crown_climb_custom_tower_v1';
+const CUSTOM_TOWER_KEY = 'crown_climb_custom_tower_v2';
 
 export function createDefaultDevConfig(): DevConfig {
   return {
@@ -120,7 +120,7 @@ export function saveDevConfig(): void {
   try {
     window.localStorage.setItem(DEV_STORAGE_KEY, JSON.stringify(devConfig));
   } catch {
-    // Ignore storage quota errors
+    // Ignore
   }
 }
 

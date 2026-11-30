@@ -54,6 +54,9 @@ const BRUSHES: readonly { id: EditorBrush; label: string }[] = [
   { id: 'S', label: 'Snow (S)' },
   { id: '/', label: 'Slope (/)' },
   { id: '\\', label: 'Slope (\\)' },
+  { id: 'D', label: 'Decoy (D)' },
+  { id: 'H', label: 'Hidden (H)' },
+  { id: 'W', label: 'Warp (W)' },
   { id: 'TP', label: 'Click Warp' },
 ];
 
@@ -122,7 +125,7 @@ export class DevPanel {
       const floorButtons = Array.from({ length: floors }, (_, i) => i + 1)
         .map(
           (f) =>
-            `<button type="button" class="dev-btn" data-warp-floor="${f}">Floor ${f}</button>`
+            `<button type="button" class="dev-btn" data-warp-floor="${f}">F${f}</button>`
         )
         .join('');
 
@@ -133,11 +136,11 @@ export class DevPanel {
           ${this.toggleRow('infiniteAirJump', 'Infinite Air Jump', devConfig.cheats.infiniteAirJump)}
           ${this.toggleRow('noclipFly', 'Noclip Free Fly (WASD / Arrows)', devConfig.cheats.noclipFly)}
           ${this.toggleRow('disableWind', 'Disable Floor Wind', devConfig.cheats.disableWind)}
-          ${this.toggleRow('showHitboxes', 'Show Hitboxes & Zones', devConfig.cheats.showHitboxes)}
+          ${this.toggleRow('showHitboxes', 'Reveal Decoys, Hidden & Hitboxes', devConfig.cheats.showHitboxes)}
           ${this.toggleRow('showCoords', 'Show Live Telemetry / Coords', devConfig.cheats.showCoords)}
         </div>
         <div class="dev-section">
-          <div class="dev-section-title">Quick Floor Warp</div>
+          <div class="dev-section-title">Quick Floor Warp (${floors} Floors)</div>
           <div class="dev-btn-grid">
             ${floorButtons}
             <button type="button" class="dev-btn dev-btn--primary" id="dev-warp-summit">Summit</button>
@@ -194,7 +197,7 @@ export class DevPanel {
           ${this.toggleRow('tileEditMode', 'Enable Canvas Click/Drag Paint', devConfig.editor.tileEditMode)}
           ${this.toggleRow('showGrid', 'Show Tile Grid Overlay', devConfig.editor.showGrid)}
           <p style="color:#94a3b8;font-size:11px;line-height:1.4">
-            Close drawer after enabling paint mode. Left-click/drag paints tiles on the canvas; right-click erases to Air. Edits auto-save locally.
+            Close drawer after enabling paint mode. Left-click/drag paints tiles; right-click erases to Air.
           </p>
           <div class="dev-btn-grid">
             ${BRUSHES.map(
@@ -213,13 +216,12 @@ export class DevPanel {
           </div>
           <div class="dev-btn-row">
             <button type="button" class="dev-btn" id="dev-copy-tower">Copy Tower TS</button>
-            <button type="button" class="dev-btn dev-btn--danger" id="dev-reset-tower">Reset Default Tower</button>
+            <button type="button" class="dev-btn dev-btn--danger" id="dev-reset-tower">Reset 10-Floor Tower</button>
           </div>
         </div>
       `;
     }
 
-    // Config Tab
     return `
       <div class="dev-section">
         <div class="dev-section-title">Import / Export Dev JSON</div>
@@ -232,12 +234,12 @@ export class DevPanel {
         </div>
       </div>
       <div class="dev-section">
-        <div class="dev-section-title">Console & Typed Cheats</div>
+        <div class="dev-section-title">Secret Hints & Shortcuts</div>
         <p style="color:#94a3b8;font-size:11px;line-height:1.5">
-          • Press <b>\`</b> or <b>F2</b> to toggle Dev Config<br/>
-          • Type <b>goto</b> for Teleport modal<br/>
-          • Type <b>coords</b>, <b>flymode</b>, <b>godmode</b>, <b>devmode</b><br/>
-          • DevTools API: <code>window.__CROWN_DEV__</code>
+          • Press <b>\`</b> or <b>F2</b> for Dev Config<br/>
+          • Secret Warps: Hidden walls on <b>Floor 2</b> (right) &amp; <b>Floor 6</b> (left)<br/>
+          • Hidden Shortcut: Upper-right wall on <b>Floor 9</b><br/>
+          • Console API: <code>window.__CROWN_DEV__</code>
         </p>
       </div>
     `;
@@ -262,7 +264,6 @@ export class DevPanel {
       });
     });
 
-    // Toggles
     this.root.querySelectorAll<HTMLInputElement>('[data-toggle-key]').forEach((input) => {
       input.addEventListener('change', () => {
         const key = input.dataset.toggleKey!;
@@ -278,7 +279,6 @@ export class DevPanel {
       });
     });
 
-    // Physics sliders
     this.root.querySelectorAll<HTMLInputElement>('[data-physics-key]').forEach((slider) => {
       slider.addEventListener('input', () => {
         const key = slider.dataset.physicsKey as keyof DevPhysicsConfig;
@@ -290,7 +290,6 @@ export class DevPanel {
       });
     });
 
-    // Floor warps
     this.root.querySelectorAll<HTMLButtonElement>('[data-warp-floor]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const floor = Number(btn.dataset.warpFloor);
@@ -314,7 +313,6 @@ export class DevPanel {
       this.setStatus('Run reset to Floor 1');
     });
 
-    // Checkpoints
     this.root.querySelectorAll<HTMLButtonElement>('[data-save-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const slot = btn.dataset.saveSlot!;
@@ -335,7 +333,6 @@ export class DevPanel {
       });
     });
 
-    // Brushes
     this.root.querySelectorAll<HTMLButtonElement>('[data-brush]').forEach((btn) => {
       btn.addEventListener('click', () => {
         devConfig.editor.brush = btn.dataset.brush as EditorBrush;
@@ -346,7 +343,6 @@ export class DevPanel {
       });
     });
 
-    // Tower level actions
     this.root.querySelector('#dev-add-floor')?.addEventListener('click', () => {
       this.actions.addTopFloor();
       this.setStatus(`Added Floor ${this.actions.getTotalScreens()}!`);
@@ -367,11 +363,10 @@ export class DevPanel {
 
     this.root.querySelector('#dev-reset-tower')?.addEventListener('click', () => {
       this.actions.resetTower();
-      this.setStatus('Restored default 5-floor tower');
+      this.setStatus('Restored default 10-floor tower');
       this.render();
     });
 
-    // Config tab actions
     this.root.querySelector('#dev-reset-physics')?.addEventListener('click', () => {
       resetDevConfig();
       this.setStatus('Physics reset to defaults');

@@ -22,7 +22,6 @@ export class WindSystem {
     return this.zones;
   }
 
-  /** Aligns gust timing with the multiplayer room host */
   public setClockOffsetMs(offsetMs: number): void {
     this.clockOffsetSeconds = offsetMs / 1000;
   }
@@ -46,6 +45,11 @@ export class WindSystem {
     return 'calm';
   }
 
+  public isInWindZone(bounds: Rect): boolean {
+    if (devConfig.cheats.disableWind) return false;
+    return this.zones.some((z) => rectsOverlap(bounds, z.rect));
+  }
+
   public getForceAt(bounds: Rect): number {
     const phase = this.getPhase();
     if (phase === 'calm') return 0;
@@ -53,7 +57,7 @@ export class WindSystem {
     const direction = phase === 'right' ? 1 : -1;
     for (const zone of this.zones) {
       if (rectsOverlap(bounds, zone.rect)) {
-        return devConfig.physics.windStrength * direction;
+        return devConfig.physics.windStrength * zone.strengthMultiplier * direction;
       }
     }
     return 0;
@@ -72,26 +76,29 @@ export class WindSystem {
     };
 
     ctx.save();
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.42)';
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.44)';
     ctx.lineCap = 'round';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.25;
 
     for (const zone of this.zones) {
       if (!rectsOverlap(viewport, zone.rect)) continue;
 
-      const speed = Math.max(60, devConfig.physics.windStrength * 1.35);
-      const streakCount = 18;
+      const speed = Math.max(
+        70,
+        devConfig.physics.windStrength * zone.strengthMultiplier * 1.35
+      );
+      const streakCount = Math.round(16 * zone.strengthMultiplier);
 
       for (let i = 0; i < streakCount; i++) {
         const rawX = (i * 73 + this.time * speed * dir) % zone.rect.width;
         const wrappedX = rawX < 0 ? rawX + zone.rect.width : rawX;
         const y = zone.rect.y + ((i * 53) % zone.rect.height);
-        const length = 16 + (i % 3) * 9;
+        const length = 16 + (i % 3) * 10;
 
         const x0 = zone.rect.x + wrappedX;
         ctx.beginPath();
         ctx.moveTo(x0, y);
-        ctx.lineTo(x0 + length * dir, y + Math.sin(this.time * 4 + i) * 1.4);
+        ctx.lineTo(x0 + length * dir, y + Math.sin(this.time * 4 + i) * 1.5);
         ctx.stroke();
       }
     }

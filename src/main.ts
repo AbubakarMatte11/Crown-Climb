@@ -1,6 +1,6 @@
 import './style.css';
 import './assets/mobile.css';
-import { BIOME_PHYSICS, GAME_CONFIG } from './config/constants';
+import { GAME_CONFIG, PLAYER_PHYSICS } from './config/constants';
 import {
   clearCustomTower,
   devConfig,
@@ -23,9 +23,13 @@ import { DevPanel } from './game/DevPanel';
 import { PauseMenu, type PauseAction } from './game/PauseMenu';
 import { Player } from './game/Player';
 import { SceneryRenderer } from './game/SceneryRenderer';
-import { TEST_TOWER_ASCII } from './game/testTower';
+import {
+  getFloorMeta,
+  SECRET_WARPS,
+  TEST_TOWER_ASCII,
+} from './game/testTower';
 import { TileMap } from './game/TileMap';
-import type { Rect } from './game/types';
+import type { Rect, WindZone } from './game/types';
 import { WindSystem } from './game/WindSystem';
 
 type GameScreen =
@@ -120,13 +124,12 @@ function drawSummitCrown(ctx: CanvasRenderingContext2D, time: number): void {
   const bob = Math.sin(time * 3.2) * 1.8;
   const cy = y + bob;
 
-  // Soft golden aura
-  const glow = ctx.createRadialGradient(x + 12, cy + 10, 2, x + 12, cy + 10, 22);
-  glow.addColorStop(0, 'rgba(246, 213, 92, 0.45)');
+  const glow = ctx.createRadialGradient(x + 12, cy + 10, 2, x + 12, cy + 10, 24);
+  glow.addColorStop(0, 'rgba(246, 213, 92, 0.52)');
   glow.addColorStop(1, 'rgba(246, 213, 92, 0)');
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(x + 12, cy + 10, 22, 0, Math.PI * 2);
+  ctx.arc(x + 12, cy + 10, 24, 0, Math.PI * 2);
   ctx.fill();
 
   const gold = ctx.createLinearGradient(x, cy, x, cy + 18);
@@ -148,7 +151,6 @@ function drawSummitCrown(ctx: CanvasRenderingContext2D, time: number): void {
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Jewels
   ctx.fillStyle = '#e53e3e';
   ctx.beginPath();
   ctx.arc(x + 12, cy + 13, 2.2, 0, Math.PI * 2);
@@ -166,7 +168,7 @@ function drawCrispText(
   x: number,
   y: number,
   color: string,
-  shadow = 'rgba(0, 0, 0, 0.7)'
+  shadow = 'rgba(0, 0, 0, 0.72)'
 ): void {
   ctx.fillStyle = shadow;
   ctx.fillText(text, x + 0.8, y + 0.8);
@@ -185,24 +187,30 @@ function bootstrap(): void {
   const cheats = new CheatManager();
   const mp = new MultiplayerManager();
 
-  // Load custom edited tower if present, otherwise default tower
   const initialTower = loadCustomTower() ?? TEST_TOWER_ASCII;
   const tileMap = new TileMap(initialTower);
   const camera = new Camera(tileMap.totalScreens);
 
-  const buildWindZones = () => {
-    const floor4ScreenIdx = Math.max(0, tileMap.totalScreens - 4);
-    return [
-      {
-        rect: {
-          x: 16,
-          y: floor4ScreenIdx * GAME_CONFIG.VIRTUAL_HEIGHT,
-          width: GAME_CONFIG.VIRTUAL_WIDTH - 32,
-          height: GAME_CONFIG.VIRTUAL_HEIGHT,
-        },
-        forceX: BIOME_PHYSICS.WIND_STRENGTH,
-      },
-    ];
+  /** Builds wind zones dynamically for every floor whose metadata has wind > 0 (Floors 7..10+) */
+  const buildWindZones = (): WindZone[] => {
+    const zones: WindZone[] = [];
+    for (let screenIdx = 0; screenIdx < tileMap.totalScreens; screenIdx++) {
+      const floorNum = tileMap.totalScreens - screenIdx;
+      const meta = getFloorMeta(floorNum);
+      if (meta.windMultiplier > 0) {
+        zones.push({
+          rect: {
+            x: GAME_CONFIG.TILE_SIZE,
+            y: screenIdx * GAME_CONFIG.VIRTUAL_HEIGHT,
+            width: GAME_CONFIG.VIRTUAL_WIDTH - GAME_CONFIG.TILE_SIZE * 2,
+            height: GAME_CONFIG.VIRTUAL_HEIGHT,
+          },
+          strengthMultiplier: meta.windMultiplier,
+          label: meta.name,
+        });
+      }
+    }
+    return zones;
   };
 
   const windSystem = new WindSystem(buildWindZones());
@@ -210,7 +218,7 @@ function bootstrap(): void {
 
   const getSpawn = () => ({
     x: 232,
-    y: tileMap.rows * GAME_CONFIG.TILE_SIZE - GAME_CONFIG.TILE_SIZE - 24,
+    y: tileMap.rows * GAME_CONFIG.TILE_SIZE - GAME_CONFIG.TILE_SIZE - PLAYER_PHYSICS.HEIGHT,
   });
 
   let screen: GameScreen = 'title';
@@ -220,6 +228,19 @@ function bootstrap(): void {
   let hoverTile: { col: number; row: number } | null = null;
   let isPainting = false;
   let paintErase = false;
+
+  // Floor & Secret announcement banner state
+  let lastAnnouncedFloor = 1;
+  let bannerText = '';
+  let bannerSubtext = '';
+  let bannerTimer = 0;
+  let warpCooldown = 0;
+
+  const showBanner = (title: string, subtitle = '', duration = 2.6): void => {
+    bannerText = title;
+    bannerSubtext = subtitle;
+    bannerTimer = duration;
+  };
 
   const persistProgress = (): void => {
     saveManager.save({
@@ -237,17 +258,20 @@ function bootstrap(): void {
   const spawn = getSpawn();
   const player = new Player(spawn.x, spawn.y, knightSheet, sound, persistProgress);
 
+  // Restore save only if it fits cleanly inside the current tower height
   const saved = saveManager.load();
-  if (saved) {
-    const maxY = tileMap.rows * GAME_CONFIG.TILE_SIZE - GAME_CONFIG.TILE_SIZE - 24;
+  const maxValidY =
+    tileMap.rows * GAME_CONFIG.TILE_SIZE - GAME_CONFIG.TILE_SIZE - PLAYER_PHYSICS.HEIGHT;
+  if (saved && saved.y <= maxValidY && saved.y >= 16) {
     player.x = saved.x;
-    player.y = Math.min(saved.y, maxY);
+    player.y = saved.y;
     player.facing = saved.facing;
     player.jumps = saved.jumps;
     player.falls = saved.falls;
     elapsedSeconds = saved.elapsedSeconds;
   }
   camera.follow(player.centerY);
+  lastAnnouncedFloor = camera.floorNumber;
 
   const resetRun = (): void => {
     saveManager.clear();
@@ -256,6 +280,8 @@ function bootstrap(): void {
     elapsedSeconds = 0;
     winTimeSeconds = null;
     camera.follow(player.centerY);
+    lastAnnouncedFloor = camera.floorNumber;
+    showBanner(`FLOOR 1`, getFloorMeta(1).name, 2.2);
     screen = 'playing';
   };
 
@@ -332,10 +358,7 @@ function bootstrap(): void {
   });
 
   mpCloseBtn.addEventListener('click', closeMpModal);
-
-  window.addEventListener('beforeunload', () => {
-    mp.disconnect();
-  });
+  window.addEventListener('beforeunload', () => mp.disconnect());
 
   // --- Teleport Modal ---
   const teleportModal = document.getElementById('teleport-modal') as HTMLDivElement;
@@ -442,7 +465,6 @@ function bootstrap(): void {
     },
   });
 
-  // Expose live DevTools console helper
   (window as unknown as Record<string, unknown>).__CROWN_DEV__ = {
     config: devConfig,
     saveConfig: saveDevConfig,
@@ -469,6 +491,8 @@ function bootstrap(): void {
       screen = 'playing';
     } else if (action === 'toggle_mute') {
       sound.toggleMute();
+    } else if (action === 'toggle_music') {
+      sound.toggleMusic();
     } else if (action === 'save') {
       persistProgress();
       pauseMenu.showFeedback('Progress Saved!');
@@ -485,7 +509,6 @@ function bootstrap(): void {
     }
   };
 
-  // --- Mobile Touch Controls ---
   new TouchControls(input, {
     onMenu: () => {
       if (screen === 'playing') {
@@ -501,7 +524,6 @@ function bootstrap(): void {
     onDevPanel: () => devPanel.toggle(),
   });
 
-  // --- Canvas Pointer Interaction (Tap-to-Start, Pause Tap, Live Tile Editor) ---
   const applyEditorPaint = (clientX: number, clientY: number, erase: boolean): void => {
     const pt = clientToLogical(clientX, clientY);
     const worldX = pt.x;
@@ -532,6 +554,7 @@ function bootstrap(): void {
 
     if (screen === 'title') {
       screen = 'playing';
+      showBanner(`FLOOR ${camera.floorNumber}`, getFloorMeta(camera.floorNumber).name, 2.2);
       return;
     }
     if (screen === 'victory') {
@@ -539,8 +562,7 @@ function bootstrap(): void {
       return;
     }
     if (screen === 'paused') {
-      const action = pauseMenu.handlePointer(pt.x, pt.y);
-      executePauseAction(action);
+      executePauseAction(pauseMenu.handlePointer(pt.x, pt.y));
       return;
     }
     if (screen === 'playing' && devConfig.editor.tileEditMode) {
@@ -570,7 +592,6 @@ function bootstrap(): void {
     isPainting = false;
   });
 
-  // --- URL Triggers (?room=CODE or ?dev=1) ---
   const params = new URLSearchParams(window.location.search);
   const inviteRoom = params.get('room');
   if (inviteRoom) {
@@ -582,7 +603,6 @@ function bootstrap(): void {
     devPanel.open();
   }
 
-  // --- Keyboard Shortcuts ---
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
 
@@ -639,10 +659,42 @@ function bootstrap(): void {
     }
   });
 
+  /** Handles secret cross-floor portal warps */
+  const handleSecretWarp = (sourceFloor: number): void => {
+    const warp = SECRET_WARPS.find((w) => w.sourceFloor === sourceFloor);
+    const targetFloor = warp
+      ? Math.min(tileMap.totalScreens, warp.targetFloor)
+      : Math.min(tileMap.totalScreens, sourceFloor + 2);
+    const destScreenIdx = Math.max(0, tileMap.totalScreens - targetFloor);
+    const destCol = warp ? warp.destCol : 14;
+    const destFloorRow = warp ? warp.destFloorRow : 18;
+
+    const destX = destCol * GAME_CONFIG.TILE_SIZE;
+    const destY =
+      (destScreenIdx * (GAME_CONFIG.VIRTUAL_HEIGHT / GAME_CONFIG.TILE_SIZE) +
+        destFloorRow) *
+        GAME_CONFIG.TILE_SIZE -
+      PLAYER_PHYSICS.HEIGHT;
+
+    player.teleport(destX, destY);
+    camera.follow(player.centerY);
+    lastAnnouncedFloor = camera.floorNumber;
+    warpCooldown = 1.5;
+    sound.play('secret');
+    showBanner(
+      'SECRET PASSAGE FOUND!',
+      warp?.label ?? `WARPED TO FLOOR ${targetFloor}`,
+      3.2
+    );
+    persistProgress();
+  };
+
   // --- Main Fixed-Step Update ---
   const update = (dt: number): void => {
     input.update();
     visualClock += dt;
+    if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
+    if (warpCooldown > 0) warpCooldown = Math.max(0, warpCooldown - dt);
 
     if (mp.isConnected) {
       mp.update(dt, {
@@ -660,9 +712,16 @@ function bootstrap(): void {
       });
     }
 
+    sound.updateMusic(dt, camera.floorNumber, screen === 'playing');
+
     if (screen === 'title') {
       if (input.wasJustPressed('jump')) {
         screen = 'playing';
+        showBanner(
+          `FLOOR ${camera.floorNumber}`,
+          getFloorMeta(camera.floorNumber).name,
+          2.2
+        );
       }
       return;
     }
@@ -681,7 +740,33 @@ function bootstrap(): void {
     windSystem.update(scaledDt);
     const windForce = windSystem.getForceAt(player.getBounds());
     player.update(scaledDt, input, tileMap, windForce);
+
+    // Trigger decoys, hidden illusory walls, and secret warp passages
+    const effects = tileMap.updateEffects(scaledDt, player.getBounds());
+    if (effects.decoyTriggered) {
+      sound.play('decoy');
+    }
+    if (effects.secretDiscovered) {
+      sound.play('secret');
+      showBanner('HIDDEN PATH DISCOVERED!', 'An illusory wall gives way...', 2.2);
+    }
+    if (effects.warpTile && warpCooldown <= 0) {
+      handleSecretWarp(effects.warpTile.floorNumber);
+    }
+
     camera.follow(player.centerY);
+
+    if (camera.floorNumber !== lastAnnouncedFloor) {
+      const prevFloor = lastAnnouncedFloor;
+      lastAnnouncedFloor = camera.floorNumber;
+      const meta = getFloorMeta(camera.floorNumber);
+      const fell = camera.floorNumber < prevFloor;
+      showBanner(
+        `FLOOR ${camera.floorNumber}: ${meta.name.toUpperCase()}`,
+        fell ? 'Watch your footing...' : meta.windMultiplier > 0 ? 'Gale Winds Active!' : '',
+        2.1
+      );
+    }
 
     if (rectsOverlap(player.getBounds(), SUMMIT_GOAL)) {
       sound.play('victory');
@@ -695,25 +780,27 @@ function bootstrap(): void {
   const render = (): void => {
     applyTransform();
 
-    // 1. Background scenery
     scenery.render(ctx, camera.floorNumber, visualClock);
 
-    // 2. World-space layers
     ctx.save();
     ctx.translate(0, -camera.y);
-    tileMap.render(ctx, camera.y);
+    tileMap.render(ctx, camera.y, visualClock);
     windSystem.render(ctx, camera.y);
     drawSummitCrown(ctx, visualClock);
     mp.renderGhosts(ctx, knightSheet, camera.y, camera.floorNumber);
     player.render(ctx);
 
-    // Dev Debug Overlays (Wind Zones, Summit Goal, Tile Editor Grid)
     if (devConfig.cheats.showHitboxes) {
       ctx.strokeStyle = '#f6d55c';
       ctx.lineWidth = 1;
-      ctx.strokeRect(SUMMIT_GOAL.x, SUMMIT_GOAL.y, SUMMIT_GOAL.width, SUMMIT_GOAL.height);
+      ctx.strokeRect(
+        SUMMIT_GOAL.x,
+        SUMMIT_GOAL.y,
+        SUMMIT_GOAL.width,
+        SUMMIT_GOAL.height
+      );
 
-      ctx.strokeStyle = 'rgba(99, 179, 237, 0.65)';
+      ctx.strokeStyle = 'rgba(99, 179, 237, 0.55)';
       for (const z of windSystem.getZones()) {
         ctx.strokeRect(z.rect.x, z.rect.y, z.rect.width, z.rect.height);
       }
@@ -746,43 +833,61 @@ function bootstrap(): void {
 
     ctx.restore();
 
-    // 3. Sharp Playing HUD
     if (screen === 'playing') {
+      const meta = getFloorMeta(camera.floorNumber);
+      const inWind = windSystem.isInWindZone(player.getBounds());
       const windPhase = windSystem.getPhase();
-      const windHud =
-        camera.floorNumber === 4 && !devConfig.cheats.disableWind
-          ? `  •  WIND ${windPhase === 'right' ? '>>>' : windPhase === 'left' ? '<<<' : 'CALM'}`
-          : '';
+      const windHud = inWind
+        ? ` • WIND ${windPhase === 'right' ? '>>>' : windPhase === 'left' ? '<<<' : 'CALM'}`
+        : '';
 
       ctx.save();
-      // Subtle translucent HUD pill
-      ctx.fillStyle = 'rgba(10, 14, 22, 0.68)';
+      const hudText = `F${camera.floorNumber}/${tileMap.totalScreens} ${meta.name} • ${formatTime(elapsedSeconds)} • J:${player.jumps} F:${player.falls}${windHud}`;
+      ctx.font = '600 8.5px "JetBrains Mono", ui-monospace, monospace';
+      const hudW = Math.min(GAME_CONFIG.VIRTUAL_WIDTH - 16, ctx.measureText(hudText).width + 14);
+
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
       ctx.beginPath();
-      ctx.roundRect(8, 7, 304, 18, 5);
+      ctx.roundRect(8, 7, hudW, 18, 5);
       ctx.fill();
 
-      ctx.font = '600 9px "JetBrains Mono", ui-monospace, monospace';
       ctx.textBaseline = 'middle';
-      drawCrispText(
-        ctx,
-        `FL ${camera.floorNumber}/${tileMap.totalScreens}  •  ${formatTime(elapsedSeconds)}  •  J:${player.jumps}  F:${player.falls}${windHud}`,
-        14,
-        16,
-        '#edf2f7'
-      );
+      drawCrispText(ctx, hudText, 15, 16, '#edf2f7');
 
-      // Active Dev Badges / Telemetry
       if (devConfig.cheats.showCoords || devConfig.editor.tileEditMode) {
         const badgeText = devConfig.editor.tileEditMode
-          ? `EDIT MODE [Brush: ${devConfig.editor.brush}] — Click/Drag to paint, Right-click erase`
+          ? `EDIT [Brush: ${devConfig.editor.brush}] — Click/Drag paint, Right-click erase`
           : `XY:(${Math.round(player.x)}, ${Math.round(player.y)}) V:(${Math.round(player.vx)}, ${Math.round(player.vy)}) ${player.state.toUpperCase()} [${player.currentSurface}]`;
 
         ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
         ctx.beginPath();
-        ctx.roundRect(8, 28, 304, 15, 4);
+        ctx.roundRect(8, 28, 320, 15, 4);
         ctx.fill();
         ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
         drawCrispText(ctx, badgeText, 14, 35.5, '#f6d55c');
+      }
+
+      // Floor / Secret discovery fade banner
+      if (bannerTimer > 0) {
+        const alpha = Math.min(1, bannerTimer / 0.5);
+        ctx.globalAlpha = alpha;
+        const cx = GAME_CONFIG.VIRTUAL_WIDTH / 2;
+        ctx.fillStyle = 'rgba(9, 13, 22, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(cx - 138, 48, 276, bannerSubtext ? 34 : 22, 6);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(246, 213, 92, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.font = '700 10.5px "Inter", system-ui, sans-serif';
+        drawCrispText(ctx, bannerText, cx, bannerSubtext ? 59 : 59, '#f6d55c');
+        if (bannerSubtext) {
+          ctx.font = '500 8.5px "Inter", system-ui, sans-serif';
+          drawCrispText(ctx, bannerSubtext, cx, 73, '#cbd5e0');
+        }
+        ctx.textAlign = 'left';
       }
 
       ctx.restore();
@@ -790,13 +895,11 @@ function bootstrap(): void {
       return;
     }
 
-    // 4. Pause Menu
     if (screen === 'paused') {
-      pauseMenu.render(ctx, sound.muted);
+      pauseMenu.render(ctx, sound.muted, sound.musicMuted);
       return;
     }
 
-    // 5. Title & Victory Screens
     if (screen === 'title' || screen === 'victory') {
       ctx.save();
       ctx.fillStyle = 'rgba(9, 12, 20, 0.78)';
@@ -807,21 +910,30 @@ function bootstrap(): void {
 
       if (screen === 'title') {
         ctx.font = '800 30px "Inter", system-ui, sans-serif';
-        drawCrispText(ctx, 'CROWN CLIMB', cx, 112, '#f6d55c');
+        drawCrispText(ctx, 'CROWN CLIMB', cx, 108, '#f6d55c');
+
+        ctx.font = '600 10.5px "Inter", system-ui, sans-serif';
+        drawCrispText(
+          ctx,
+          '10 FLOORS  •  DECOYS  •  HIDDEN PASSAGES  •  STORM SUMMIT',
+          cx,
+          136,
+          '#90cdf4'
+        );
 
         ctx.font = '500 11px "Inter", system-ui, sans-serif';
         drawCrispText(
           ctx,
           'A / D or Arrows: Move   •   SPACE: Hold to Charge Jump',
           cx,
-          158,
+          172,
           '#e2e8f0'
         );
         drawCrispText(
           ctx,
           'ESC: Menu   •   P: Multiplayer   •   ` / F2: Dev Config',
           cx,
-          178,
+          192,
           '#94a3b8'
         );
 
@@ -829,7 +941,7 @@ function bootstrap(): void {
         const cta = saveManager.load()
           ? 'PRESS SPACE OR TAP TO CONTINUE'
           : 'PRESS SPACE OR TAP TO START';
-        drawCrispText(ctx, cta, cx, 232, '#68d391');
+        drawCrispText(ctx, cta, cx, 240, '#68d391');
       } else {
         ctx.font = '800 28px "Inter", system-ui, sans-serif';
         drawCrispText(ctx, 'SUMMIT REACHED!', cx, 108, '#f6d55c');

@@ -5,13 +5,14 @@ export type PauseAction =
   | 'multiplayer'
   | 'dev_panel'
   | 'toggle_mute'
+  | 'toggle_music'
   | 'save'
   | 'reset'
   | 'title';
 
 interface MenuItem {
   readonly action: PauseAction;
-  readonly getLabel: (muted: boolean) => string;
+  readonly getLabel: (muted: boolean, musicMuted: boolean) => string;
 }
 
 const MENU_ITEMS: readonly MenuItem[] = [
@@ -20,7 +21,11 @@ const MENU_ITEMS: readonly MenuItem[] = [
   { action: 'dev_panel', getLabel: () => 'Developer Config' },
   {
     action: 'toggle_mute',
-    getLabel: (muted) => `Sound Effects: ${muted ? 'OFF' : 'ON'}`,
+    getLabel: (muted) => `All Audio: ${muted ? 'OFF' : 'ON'}`,
+  },
+  {
+    action: 'toggle_music',
+    getLabel: (_, musicMuted) => `Level Music: ${musicMuted ? 'OFF' : 'ON'}`,
   },
   { action: 'save', getLabel: () => 'Save Progress' },
   { action: 'reset', getLabel: () => 'Reset Run (Floor 1)' },
@@ -28,10 +33,10 @@ const MENU_ITEMS: readonly MenuItem[] = [
 ];
 
 const PANEL_W = 248;
-const PANEL_H = 266;
+const PANEL_H = 290;
 const PANEL_X = (GAME_CONFIG.VIRTUAL_WIDTH - PANEL_W) / 2;
-const PANEL_Y = 44;
-const ROW_START_Y = PANEL_Y + 56;
+const PANEL_Y = 32;
+const ROW_START_Y = PANEL_Y + 52;
 const ROW_HEIGHT = 26;
 
 export class PauseMenu {
@@ -66,7 +71,6 @@ export class PauseMenu {
     return null;
   }
 
-  /** Supports direct finger tap or mouse click on any pause menu item */
   public handlePointer(logicalX: number, logicalY: number): PauseAction | null {
     if (logicalX < PANEL_X + 14 || logicalX > PANEL_X + PANEL_W - 14) {
       return null;
@@ -81,13 +85,16 @@ export class PauseMenu {
     return null;
   }
 
-  public render(ctx: CanvasRenderingContext2D, muted: boolean): void {
+  public render(
+    ctx: CanvasRenderingContext2D,
+    muted: boolean,
+    musicMuted: boolean
+  ): void {
     const cx = GAME_CONFIG.VIRTUAL_WIDTH / 2;
 
     ctx.fillStyle = 'rgba(8, 11, 18, 0.8)';
     ctx.fillRect(0, 0, GAME_CONFIG.VIRTUAL_WIDTH, GAME_CONFIG.VIRTUAL_HEIGHT);
 
-    // Panel card
     ctx.save();
     ctx.fillStyle = '#141a28';
     ctx.beginPath();
@@ -102,7 +109,7 @@ export class PauseMenu {
 
     ctx.fillStyle = '#f6d55c';
     ctx.font = '700 16px "Inter", system-ui, sans-serif';
-    ctx.fillText('PAUSED', cx, PANEL_Y + 28);
+    ctx.fillText('PAUSED', cx, PANEL_Y + 26);
 
     MENU_ITEMS.forEach((item, index) => {
       const top = ROW_START_Y + index * ROW_HEIGHT;
@@ -119,19 +126,19 @@ export class PauseMenu {
         ctx.stroke();
 
         ctx.fillStyle = '#68d391';
-        ctx.font = '700 11.5px "Inter", system-ui, sans-serif';
-        ctx.fillText(`▸  ${item.getLabel(muted)}  ◂`, cx, midY);
+        ctx.font = '700 11px "Inter", system-ui, sans-serif';
+        ctx.fillText(`▸  ${item.getLabel(muted, musicMuted)}  ◂`, cx, midY);
       } else {
         ctx.fillStyle = '#cbd5e0';
-        ctx.font = '500 11.5px "Inter", system-ui, sans-serif';
-        ctx.fillText(item.getLabel(muted), cx, midY);
+        ctx.font = '500 11px "Inter", system-ui, sans-serif';
+        ctx.fillText(item.getLabel(muted, musicMuted), cx, midY);
       }
     });
 
     if (this.feedbackText) {
       ctx.fillStyle = '#f6e05e';
       ctx.font = '600 10px "Inter", system-ui, sans-serif';
-      ctx.fillText(this.feedbackText, cx, PANEL_Y + PANEL_H - 14);
+      ctx.fillText(this.feedbackText, cx, PANEL_Y + PANEL_H - 12);
     }
 
     ctx.restore();
