@@ -18,8 +18,9 @@ body{
 #game-canvas {
   width: min(100vw, calc(100vh * (480 / 352)));
   height: min(100vh, calc(100vw * (352 / 480)));
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  /* image-rendering: pixelated; */
+  /* image-rendering: crisp-edges; */
+  image-rendering: auto;
   background-color: #1a1f2c;
 }
 

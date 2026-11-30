@@ -47,6 +47,7 @@ export class Player {
   private hasBounced = false;
   private readonly animator = new Animator<PlayerAnim>(PLAYER_CLIPS, 'idle');
   private groundSurface: GroundSurface = 'normal';
+  private snowSink = 0;
 
   public jumps = 0;
   public falls = 0;
@@ -75,6 +76,7 @@ export class Player {
     this.jumps = 0;
     this.falls = 0;
     this.groundSurface = 'normal';
+    this.snowSink = 0;
   }
   public teleport(targetX: number, targetY: number): void {
     this.x = targetX;
@@ -85,6 +87,7 @@ export class Player {
     this.splatTimer = 0;
     this.hasBounced = false;
     this.state = 'airborne';
+    this.snowSink = 0;
   }
 
   public get centerY(): number {
@@ -120,25 +123,68 @@ export class Player {
     }
 
     this.applyPhysicsAndCollisions(dt, tileMap);
+    const inSnow =
+      this.groundSurface === 'snow' &&
+      this.state !== 'airborne' &&
+      this.state !== 'sliding';
+    this.snowSink = inSnow ? moveToward(this.snowSink, 7, 65 * dt) : 0;
     this.syncAnimation(dt);
   }
 
   public render(ctx: CanvasRenderingContext2D): void {
-    // Anchor 24x24 sprite to bottom-center of the 16x24 physics hitbox
     const spriteX = this.x - (this.spriteSheet.frameWidth - this.width) / 2;
     const spriteY = this.y + this.height - this.spriteSheet.frameHeight;
+    const sinkPx = Math.round(this.snowSink);
 
-    this.spriteSheet.drawFrame(
-      ctx,
-      this.animator.currentFrame,
-      spriteX,
-      spriteY,
-      this.facing === -1
-    );
+    if (sinkPx > 0) {
+      const groundY = Math.round(this.y + this.height);
+
+      // Clip at the snow surface so boots and lower body vanish inside the snow
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(
+        Math.round(spriteX) - 4,
+        Math.round(spriteY) - 8,
+        this.spriteSheet.frameWidth + 8,
+        groundY - (Math.round(spriteY) - 8)
+      );
+      ctx.clip();
+
+      this.spriteSheet.drawFrame(
+        ctx,
+        this.animator.currentFrame,
+        spriteX,
+        spriteY + sinkPx,
+        this.facing === -1
+      );
+      ctx.restore();
+
+      // Foreground snow puffs piled around the knight's waist
+      const cx = Math.round(this.x + this.width / 2);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.roundRect(cx - 10, groundY - 3, 20, 5, 3);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx - 5, groundY - 2, 3.5, 0, Math.PI * 2);
+      ctx.arc(cx + 1, groundY - 3, 4, 0, Math.PI * 2);
+      ctx.arc(cx + 6, groundY - 2, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      this.spriteSheet.drawFrame(
+        ctx,
+        this.animator.currentFrame,
+        spriteX,
+        spriteY,
+        this.facing === -1
+      );
+    }
 
     if (this.state === 'charging') {
       const barX = Math.round(this.x);
-      const barY = Math.round(this.y) - 6;
+      const barY = Math.round(this.y) - 6 + sinkPx;
       ctx.fillStyle = '#2d3748';
       ctx.fillRect(barX, barY, this.width, 3);
       ctx.fillStyle = '#f6e05e';

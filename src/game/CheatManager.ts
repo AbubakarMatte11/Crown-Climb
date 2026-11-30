@@ -14,6 +14,7 @@ export class CheatManager {
 
     if (this.buffer.endsWith('goto')) {
       this.buffer = '';
+      this.showCoords = !this.showCoords;
       return 'teleport';
     }
 
