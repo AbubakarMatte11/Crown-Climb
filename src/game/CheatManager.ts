@@ -1,36 +1,56 @@
 import { GAME_CONFIG, PLAYER_PHYSICS } from '../config/constants';
+import { devConfig, saveDevConfig } from '../config/devConfig';
 
-export type CheatTrigger = 'teleport' | 'toggle_coords' | null;
+export type CheatTrigger =
+  | 'teleport'
+  | 'toggle_coords'
+  | 'open_dev'
+  | 'toggle_fly'
+  | 'toggle_god'
+  | null;
 
 export class CheatManager {
   private buffer = '';
-  public showCoords = false;
 
-  /** Call from keydown while playing; ignores modifier keys */
   public handleKey(key: string): CheatTrigger {
     if (key.length !== 1 || !/[a-z]/i.test(key)) return null;
 
-    this.buffer = (this.buffer + key.toLowerCase()).slice(-8);
+    this.buffer = (this.buffer + key.toLowerCase()).slice(-10);
 
     if (this.buffer.endsWith('goto')) {
       this.buffer = '';
-      this.showCoords = !this.showCoords;
       return 'teleport';
     }
 
     if (this.buffer.endsWith('coords')) {
       this.buffer = '';
-      this.showCoords = !this.showCoords;
+      devConfig.cheats.showCoords = !devConfig.cheats.showCoords;
+      saveDevConfig();
       return 'toggle_coords';
+    }
+
+    if (this.buffer.endsWith('devcfg') || this.buffer.endsWith('devmode')) {
+      this.buffer = '';
+      return 'open_dev';
+    }
+
+    if (this.buffer.endsWith('flymode')) {
+      this.buffer = '';
+      devConfig.cheats.noclipFly = !devConfig.cheats.noclipFly;
+      saveDevConfig();
+      return 'toggle_fly';
+    }
+
+    if (this.buffer.endsWith('godmode')) {
+      this.buffer = '';
+      devConfig.cheats.godModeNoSplat = !devConfig.cheats.godModeNoSplat;
+      saveDevConfig();
+      return 'toggle_god';
     }
 
     return null;
   }
 
-  /**
-   * Parses either "x, y" (e.g. "232, 80") or a floor shortcut (e.g. "f4", "floor 4").
-   * Automatically clamps coordinates inside the playable tower bounds.
-   */
   public parseDestination(
     raw: string,
     totalScreens: number
@@ -45,7 +65,10 @@ export class CheatManager {
     const minY = GAME_CONFIG.TILE_SIZE;
     const maxY = worldHeight - GAME_CONFIG.TILE_SIZE - PLAYER_PHYSICS.HEIGHT;
 
-    // Floor shortcut: "f1".."f5" or "floor 4"
+    if (trimmed === 'summit' || trimmed === 'top') {
+      return { x: 232, y: 74 };
+    }
+
     const floorMatch = trimmed.match(/^(?:f|floor)\s*(\d+)$/);
     if (floorMatch) {
       const floor = Number(floorMatch[1]);
@@ -59,7 +82,6 @@ export class CheatManager {
       };
     }
 
-    // Coordinate pair: "x, y" or "x y"
     const parts = trimmed.split(/[\s,]+/).map(Number);
     if (parts.length !== 2 || parts.some((n) => Number.isNaN(n))) {
       return null;

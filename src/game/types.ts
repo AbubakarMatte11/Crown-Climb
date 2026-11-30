@@ -26,6 +26,12 @@ export const TILE = {
   SLOPE_LEFT: 3,
   ICE: 4,
   SNOW: 5,
+  /** Fake platform that crumbles when touched */
+  DECOY: 6,
+  /** Pass-through illusory masonry concealing secret paths */
+  HIDDEN: 7,
+  /** Secret warp archway to a higher floor */
+  WARP: 8,
 } as const;
 
 export type TileType = (typeof TILE)[keyof typeof TILE];
@@ -33,6 +39,7 @@ export type TileType = (typeof TILE)[keyof typeof TILE];
 export interface SolidTile extends Rect {
   tile: TileType;
 }
+
 export interface SlopeTile {
   x: number;
   y: number;
@@ -42,6 +49,22 @@ export interface SlopeTile {
 
 export interface WindZone {
   readonly rect: Rect;
-  /** Horizontal acceleration in px/s^2 (negative = blows left, positive = blows right) */
-  readonly forceX: number;
+  /** Multiplier applied to devConfig.physics.windStrength */
+  readonly strengthMultiplier: number;
+  /** Human-readable label for debug/HUD */
+  readonly label?: string;
+}
+
+export interface SecretWarpDef {
+  readonly sourceFloor: number;
+  readonly targetFloor: number;
+  readonly destCol: number;
+  /** Local row (0..21) of the floor the player lands ON inside targetFloor */
+  readonly destFloorRow: number;
+  readonly label: string;
+}
+
+export interface FloorMeta {
+  readonly name: string;
+  readonly windMultiplier: number;
 }

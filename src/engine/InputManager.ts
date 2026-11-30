@@ -1,9 +1,11 @@
-export type GameAction = 'left' | 'right' | 'jump';
+export type GameAction = 'left' | 'right' | 'jump' | 'up' | 'down';
 
 const ACTION_BINDINGS: Record<GameAction, readonly string[]> = {
   left: ['ArrowLeft', 'KeyA'],
   right: ['ArrowRight', 'KeyD'],
   jump: ['Space', 'ArrowUp', 'KeyW'],
+  up: ['ArrowUp', 'KeyW'],
+  down: ['ArrowDown', 'KeyS'],
 };
 
 const PREVENT_DEFAULT_CODES: ReadonlySet<string> = new Set([
@@ -16,23 +18,48 @@ const PREVENT_DEFAULT_CODES: ReadonlySet<string> = new Set([
 
 export class InputManager {
   private readonly rawHeldCodes = new Set<string>();
+  private readonly touchHeld: Record<GameAction, boolean> = {
+    left: false,
+    right: false,
+    jump: false,
+    up: false,
+    down: false,
+  };
 
   private current: Record<GameAction, boolean> = {
     left: false,
     right: false,
     jump: false,
+    up: false,
+    down: false,
   };
 
   private previous: Record<GameAction, boolean> = {
     left: false,
     right: false,
     jump: false,
+    up: false,
+    down: false,
   };
 
   constructor() {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('visibilitychange', this.handleVisibility);
+  }
+
+  /** Directly driven by TouchControls for zero-latency mobile input */
+  public setTouchAction(action: GameAction, pressed: boolean): void {
+    this.touchHeld[action] = pressed;
+  }
+
+  public clearAllTouch(): void {
+    this.touchHeld.left = false;
+    this.touchHeld.right = false;
+    this.touchHeld.jump = false;
+    this.touchHeld.up = false;
+    this.touchHeld.down = false;
   }
 
   /** Call once at the start of every fixed physics tick */
@@ -40,9 +67,11 @@ export class InputManager {
     this.previous = { ...this.current };
 
     this.current = {
-      left: this.isAnyCodeHeld(ACTION_BINDINGS.left),
-      right: this.isAnyCodeHeld(ACTION_BINDINGS.right),
-      jump: this.isAnyCodeHeld(ACTION_BINDINGS.jump),
+      left: this.isAnyCodeHeld(ACTION_BINDINGS.left) || this.touchHeld.left,
+      right: this.isAnyCodeHeld(ACTION_BINDINGS.right) || this.touchHeld.right,
+      jump: this.isAnyCodeHeld(ACTION_BINDINGS.jump) || this.touchHeld.jump,
+      up: this.isAnyCodeHeld(ACTION_BINDINGS.up) || this.touchHeld.up,
+      down: this.isAnyCodeHeld(ACTION_BINDINGS.down) || this.touchHeld.down,
     };
   }
 
@@ -62,6 +91,7 @@ export class InputManager {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibility);
   }
 
   private isAnyCodeHeld(codes: readonly string[]): boolean {
@@ -69,7 +99,13 @@ export class InputManager {
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
-    if (event.target instanceof HTMLInputElement) return;
+    if (
+      event.target instanceof HTMLInputElement ||
+      event.target instanceof HTMLTextAreaElement ||
+      event.target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
     if (PREVENT_DEFAULT_CODES.has(event.code)) {
       event.preventDefault();
     }
@@ -83,5 +119,13 @@ export class InputManager {
 
   private readonly handleBlur = (): void => {
     this.rawHeldCodes.clear();
+    this.clearAllTouch();
+  };
+
+  private readonly handleVisibility = (): void => {
+    if (document.hidden) {
+      this.rawHeldCodes.clear();
+      this.clearAllTouch();
+    }
   };
 }

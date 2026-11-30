@@ -3,27 +3,41 @@ import { GAME_CONFIG } from '../config/constants';
 export type PauseAction =
   | 'resume'
   | 'multiplayer'
+  | 'dev_panel'
   | 'toggle_mute'
+  | 'toggle_music'
   | 'save'
   | 'reset'
   | 'title';
 
 interface MenuItem {
   readonly action: PauseAction;
-  readonly getLabel: (muted: boolean) => string;
+  readonly getLabel: (muted: boolean, musicMuted: boolean) => string;
 }
 
 const MENU_ITEMS: readonly MenuItem[] = [
   { action: 'resume', getLabel: () => 'Resume Game' },
+  { action: 'multiplayer', getLabel: () => 'Multiplayer Room' },
+  { action: 'dev_panel', getLabel: () => 'Developer Config' },
   {
     action: 'toggle_mute',
-    getLabel: (muted) => `Sound Effects: ${muted ? 'OFF' : 'ON'}`,
+    getLabel: (muted) => `All Audio: ${muted ? 'OFF' : 'ON'}`,
+  },
+  {
+    action: 'toggle_music',
+    getLabel: (_, musicMuted) => `Level Music: ${musicMuted ? 'OFF' : 'ON'}`,
   },
   { action: 'save', getLabel: () => 'Save Progress' },
   { action: 'reset', getLabel: () => 'Reset Run (Floor 1)' },
   { action: 'title', getLabel: () => 'Return to Title' },
-  { action: 'multiplayer', getLabel: () => 'Multiplayer Room' }
 ];
+
+const PANEL_W = 248;
+const PANEL_H = 290;
+const PANEL_X = (GAME_CONFIG.VIRTUAL_WIDTH - PANEL_W) / 2;
+const PANEL_Y = 32;
+const ROW_START_Y = PANEL_Y + 52;
+const ROW_HEIGHT = 26;
 
 export class PauseMenu {
   private selectedIndex = 0;
@@ -39,9 +53,7 @@ export class PauseMenu {
   }
 
   public handleKeyDown(code: string): PauseAction | null {
-    if (code === 'Escape') {
-      return 'resume';
-    }
+    if (code === 'Escape') return 'resume';
     if (code === 'ArrowUp' || code === 'KeyW') {
       this.selectedIndex =
         (this.selectedIndex - 1 + MENU_ITEMS.length) % MENU_ITEMS.length;
@@ -59,51 +71,76 @@ export class PauseMenu {
     return null;
   }
 
-  public render(ctx: CanvasRenderingContext2D, muted: boolean): void {
+  public handlePointer(logicalX: number, logicalY: number): PauseAction | null {
+    if (logicalX < PANEL_X + 14 || logicalX > PANEL_X + PANEL_W - 14) {
+      return null;
+    }
+    for (let i = 0; i < MENU_ITEMS.length; i++) {
+      const top = ROW_START_Y + i * ROW_HEIGHT;
+      if (logicalY >= top && logicalY <= top + ROW_HEIGHT - 4) {
+        this.selectedIndex = i;
+        return MENU_ITEMS[i].action;
+      }
+    }
+    return null;
+  }
+
+  public render(
+    ctx: CanvasRenderingContext2D,
+    muted: boolean,
+    musicMuted: boolean
+  ): void {
     const cx = GAME_CONFIG.VIRTUAL_WIDTH / 2;
 
-    // Dim backdrop
-    ctx.fillStyle = 'rgba(10, 12, 18, 0.82)';
+    ctx.fillStyle = 'rgba(8, 11, 18, 0.8)';
     ctx.fillRect(0, 0, GAME_CONFIG.VIRTUAL_WIDTH, GAME_CONFIG.VIRTUAL_HEIGHT);
 
-    // Menu panel
-    const panelW = 240;
-    const panelH = 242;
-    const panelX = cx - panelW / 2;
-    const panelY = 68;
-    ctx.fillStyle = '#1a202c';
-    ctx.fillRect(panelX, panelY, panelW, panelH);
-    ctx.strokeStyle = '#4a5568';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(panelX, panelY, panelW, panelH);
+    ctx.save();
+    ctx.fillStyle = '#141a28';
+    ctx.beginPath();
+    ctx.roundRect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, 8);
+    ctx.fill();
+    ctx.strokeStyle = '#3b4a66';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#ecc94b';
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText('PAUSED', cx, panelY + 32);
+    ctx.textBaseline = 'middle';
 
-    ctx.font = '12px monospace';
+    ctx.fillStyle = '#f6d55c';
+    ctx.font = '700 16px "Inter", system-ui, sans-serif';
+    ctx.fillText('PAUSED', cx, PANEL_Y + 26);
+
     MENU_ITEMS.forEach((item, index) => {
-      const y = panelY + 68 + index * 26;
+      const top = ROW_START_Y + index * ROW_HEIGHT;
+      const midY = top + (ROW_HEIGHT - 4) / 2;
       const isSelected = index === this.selectedIndex;
 
       if (isSelected) {
-        ctx.fillStyle = '#2d3748';
-        ctx.fillRect(panelX + 16, y - 14, panelW - 32, 20);
+        ctx.fillStyle = 'rgba(72, 187, 120, 0.18)';
+        ctx.beginPath();
+        ctx.roundRect(PANEL_X + 16, top, PANEL_W - 32, ROW_HEIGHT - 4, 5);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(104, 211, 145, 0.7)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
         ctx.fillStyle = '#68d391';
-        ctx.fillText(`> ${item.getLabel(muted)} <`, cx, y);
+        ctx.font = '700 11px "Inter", system-ui, sans-serif';
+        ctx.fillText(`▸  ${item.getLabel(muted, musicMuted)}  ◂`, cx, midY);
       } else {
         ctx.fillStyle = '#cbd5e0';
-        ctx.fillText(item.getLabel(muted), cx, y);
+        ctx.font = '500 11px "Inter", system-ui, sans-serif';
+        ctx.fillText(item.getLabel(muted, musicMuted), cx, midY);
       }
     });
 
     if (this.feedbackText) {
       ctx.fillStyle = '#f6e05e';
-      ctx.font = '11px monospace';
-      ctx.fillText(this.feedbackText, cx, panelY + panelH - 12);
+      ctx.font = '600 10px "Inter", system-ui, sans-serif';
+      ctx.fillText(this.feedbackText, cx, PANEL_Y + PANEL_H - 12);
     }
 
-    ctx.textAlign = 'left';
+    ctx.restore();
   }
 }
