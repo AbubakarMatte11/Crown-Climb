@@ -74,10 +74,14 @@ const CLASSIC_VALUES: PhysicsValues = {
   maxJumpVy: 525,
   jumpVx: 210,
   wallBounceRestitution: 0.5,
-  splatFallDistance: 236,
+  splatFallDistance: 191,
   splatDuration: 0.5,
-  iceFriction: 140,
-  iceLandKeep: 0.5,
+  // Ice keeps your momentum: slow friction, landing keeps the jump speed
+  iceAccel: 720,
+  iceFriction: 360,
+  iceLandKeep: 1,
+  windStrength: 300,
+  maxWindVx: 400,
 };
 
 export const PHYSICS_PRESETS: Readonly<Record<PhysicsPresetId, PhysicsPreset>> = {

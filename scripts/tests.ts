@@ -93,7 +93,7 @@ async function main(): Promise<void> {
       minY = Math.min(minY, sim.player.y);
     }
     const rise = y0 - minY;
-    check('crown full jump rises ~7.5–8 tiles', rise > 115 && rise < 135, `rise ${rise.toFixed(1)}`);
+    check('crown full jump rises ~7.5–8 tiles', rise > 120 && rise < 142, `rise ${rise.toFixed(1)}`);
   }
   applyPhysicsPreset('classic');
   {
@@ -112,7 +112,7 @@ async function main(): Promise<void> {
       minY = Math.min(minY, sim.player.y);
     }
     const rise = y0 - minY;
-    check('classic full jump rises ~9 tiles', rise > 135 && rise < 160, `rise ${rise.toFixed(1)}`);
+    check('classic full jump rises ~9 tiles', rise > 145 && rise < 160, `rise ${rise.toFixed(1)}`);
   }
   {
     applyPhysicsPreset('crown');

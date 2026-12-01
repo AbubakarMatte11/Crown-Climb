@@ -120,6 +120,11 @@ export class Player {
   /** Highest point (smallest y) of the current airborne phase */
   private apexY = 0;
   private stepTimer = 0;
+  /** Last non-zero direction input and how many ticks ago it was held */
+  private bufferedDir: -1 | 0 | 1 = 0;
+  private bufferedDirAge = 99;
+  private jumpHeldNow = false;
+  private airJumpBuffered = false;
 
   /** Visual-only squash after landing */
   private landSquash = 0;
@@ -275,6 +280,23 @@ export class Player {
     }
 
     this.unstick(tileMap);
+
+    // Direction buffer: remember the last held direction for a few ticks (used at release)
+    const dirNow = input.isDown('left') && !input.isDown('right') ? -1 : input.isDown('right') && !input.isDown('left') ? 1 : 0;
+    if (dirNow !== 0) {
+      this.bufferedDir = dirNow;
+      this.bufferedDirAge = 0;
+    } else if (this.bufferedDirAge < 99) {
+      this.bufferedDirAge++;
+    }
+    // Pressing jump in mid-air and holding it starts the charge on the landing tick
+    this.jumpHeldNow = input.isDown('jump');
+    if (this.state === 'airborne' || this.state === 'sliding') {
+      if (input.wasJustPressed('jump')) this.airJumpBuffered = true;
+      if (!this.jumpHeldNow) this.airJumpBuffered = false;
+    } else {
+      this.airJumpBuffered = false;
+    }
 
     switch (this.state) {
       case 'idle':
@@ -595,21 +617,34 @@ export class Player {
   private launchJump(left: boolean, right: boolean): void {
     const p = devConfig.physics;
     const maxTime = Math.max(0.05, p.maxChargeTime);
-    const ratio = Math.min(1, this.chargeTimer / maxTime);
+    let ratio = Math.min(1, this.chargeTimer / maxTime);
+
+    // Deep snow: a feeble tap does nothing, weak jumps are raised to a minimum power
+    if (this.groundSurface === 'snow') {
+      if (ratio <= 0.2) {
+        this.chargeTimer = 0;
+        this.state = 'idle';
+        return;
+      }
+      ratio = Math.max(0.3, ratio);
+    }
+
     const boost = this.groundSurface === 'spring' ? BLOCK_PHYSICS.SPRING_JUMP_BOOST : 1;
     const jumpSpeedY = (p.minJumpVy + (p.maxJumpVy - p.minJumpVy) * ratio) * boost;
 
     this.vy = -jumpSpeedY;
 
-    if (left && !right) {
-      this.vx = -p.jumpVx;
-      this.facing = -1;
-    } else if (right && !left) {
-      this.vx = p.jumpVx;
-      this.facing = 1;
+    // Direction is taken at release; a direction let go of a few ticks earlier still counts
+    let dir = left && !right ? -1 : right && !left ? 1 : 0;
+    if (dir === 0 && this.bufferedDirAge <= 3) dir = this.bufferedDir;
+
+    if (this.groundSurface === 'ice') {
+      // On ice the jump adds to the momentum you already have
+      this.vx = Math.max(-p.jumpVx, Math.min(p.jumpVx, this.vx + dir * p.jumpVx));
     } else {
-      this.vx = 0;
+      this.vx = dir * p.jumpVx;
     }
+    if (dir !== 0) this.facing = dir as FacingDirection;
 
     this.chargeTimer = 0;
     this.hasBounced = false;
@@ -665,7 +700,9 @@ export class Player {
       }
     }
 
-    this.vy = Math.min(this.vy + p.gravity * dt, p.maxFallSpeed);
+    // Grounded bodies probe the floor every tick (move first, then gravity, as in the genre classic)
+    const standing = this.state === 'idle' || this.state === 'walking' || this.state === 'charging' || this.state === 'splat';
+    if (standing && this.vy >= 0 && this.vy < p.gravity * dt) this.vy = p.gravity * dt;
 
     const travel = Math.max(Math.abs(this.vx), Math.abs(this.vy)) * dt;
     const steps = Math.max(1, Math.ceil(travel / PLAYER_PHYSICS.MAX_STEP_PX));
@@ -686,6 +723,9 @@ export class Player {
     if (landing) {
       grounded = this.onGroundContact(landing, impactVy, tileMap);
     }
+
+    // Gravity after the move: the first airborne tick travels at the full jump speed
+    if (!grounded) this.vy = Math.min(this.vy + p.gravity * dt, p.maxFallSpeed);
 
     const onSlope = this.resolveSlopes(tileMap, grounded);
 
@@ -765,6 +805,8 @@ export class Player {
     this.y = bottom;
     const speed = this.vy;
     this.vy = 0;
+    // Ceiling bonk: upward speed stops and sideways speed halves
+    if (this.state === 'airborne') this.vx *= 0.5;
     if (this.state === 'airborne' && speed < -60) {
       this.events.push({ type: 'bonk', x: this.x + this.width / 2, y: this.y });
       return { kind: 'bonk' };
@@ -807,7 +849,7 @@ export class Player {
       !this.noSplat &&
       this.state === 'airborne' &&
       !cushioned &&
-      fallDistance >= p.splatFallDistance;
+      impactVy >= p.maxFallSpeed - 0.5;
 
     const fx = this.x + this.width / 2;
     const fy = this.y + this.height;
@@ -822,7 +864,13 @@ export class Player {
       this.state = 'idle';
       this.landSquash = 0.16;
       this.events.push({ type: 'land', surface, fallDistance, x: fx, y: fy });
+      // Jump pressed in mid-air and still held: start charging on the landing tick
+      if (this.airJumpBuffered && this.jumpHeldNow) {
+        this.state = 'charging';
+        this.chargeTimer = 0;
+      }
     }
+    this.airJumpBuffered = false;
     return true;
   }
 
