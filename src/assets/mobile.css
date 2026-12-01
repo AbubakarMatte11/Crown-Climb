@@ -1,3 +1,8 @@
+:root {
+  --touch-scale: 1;
+  --touch-opacity: 0.9;
+}
+
 .touch-controls {
   display: none;
   pointer-events: none;
@@ -25,14 +30,16 @@ body.is-touch .touch-controls {
   position: fixed;
   z-index: 20;
   display: flex;
-  gap: 12px;
+  gap: calc(12px * var(--touch-scale, 1));
   pointer-events: auto;
+  opacity: var(--touch-opacity, 0.9);
 }
 
 .touch-group--top {
   right: calc(10px + env(safe-area-inset-right));
   top: calc(10px + env(safe-area-inset-top));
   gap: 8px;
+  opacity: max(var(--touch-opacity, 0.9), 0.75);
 }
 
 .touch-group--move {
@@ -43,6 +50,17 @@ body.is-touch .touch-controls {
 .touch-group--jump {
   right: calc(16px + env(safe-area-inset-right));
   bottom: calc(16px + env(safe-area-inset-bottom));
+}
+
+/* Left-handed: jump on the left, move pad on the right */
+body.left-handed .touch-group--move {
+  left: auto;
+  right: calc(14px + env(safe-area-inset-right));
+}
+
+body.left-handed .touch-group--jump {
+  right: auto;
+  left: calc(16px + env(safe-area-inset-left));
 }
 
 .touch-btn {
@@ -76,18 +94,18 @@ body.is-touch .touch-controls {
 }
 
 .touch-btn--dir {
-  width: 72px;
-  height: 72px;
-  font-size: 26px;
+  width: calc(72px * var(--touch-scale, 1));
+  height: calc(72px * var(--touch-scale, 1));
+  font-size: calc(26px * var(--touch-scale, 1));
 }
 
 .touch-btn--jump {
-  width: 90px;
-  height: 90px;
+  width: calc(90px * var(--touch-scale, 1));
+  height: calc(90px * var(--touch-scale, 1));
   border-radius: 50%;
   background: rgba(39, 103, 73, 0.82);
   border-color: rgba(104, 211, 145, 0.9);
-  font-size: 16px;
+  font-size: calc(16px * var(--touch-scale, 1));
 }
 
 .touch-btn.is-active {
@@ -97,22 +115,209 @@ body.is-touch .touch-controls {
   color: #ffffff;
 }
 
+/* Emote: only while in a multiplayer room */
+.touch-btn--emote {
+  display: none;
+  font-size: 17px;
+  padding: 0 8px;
+}
+
+body.in-room .touch-btn--emote {
+  display: flex;
+}
+
+/* DEV button only when dev tools are enabled */
+.touch-btn[data-ui='dev'] {
+  display: none;
+}
+
+body.dev-tools .touch-btn[data-ui='dev'] {
+  display: flex;
+}
+
 /* Portrait phones: compact buttons slightly so they never crowd small screens */
 @media (max-width: 440px) {
   .touch-btn--dir {
-    width: 64px;
-    height: 64px;
-    font-size: 22px;
+    width: calc(64px * var(--touch-scale, 1));
+    height: calc(64px * var(--touch-scale, 1));
+    font-size: calc(22px * var(--touch-scale, 1));
   }
 
   .touch-btn--jump {
-    width: 80px;
-    height: 80px;
+    width: calc(80px * var(--touch-scale, 1));
+    height: calc(80px * var(--touch-scale, 1));
   }
+}
+
+/* Portrait: top buttons sit just above the move/jump row at the bottom */
+@media (orientation: portrait) {
+  body.is-touch .touch-group--top,
+  .touch-group--top {
+    top: auto;
+    right: calc(14px + env(safe-area-inset-right));
+    bottom: calc(16px + env(safe-area-inset-bottom) + 100px * var(--touch-scale, 1));
+  }
+
+  body.left-handed .touch-group--top {
+    right: auto;
+    left: calc(14px + env(safe-area-inset-left));
+  }
+
+  /* In drag mode there are no bottom buttons, so keep the top group at the top */
+  body.touch-mode-drag .touch-group--top {
+    top: calc(10px + env(safe-area-inset-top));
+    bottom: auto;
+  }
+}
+
+/* ------------------------------------------------------------ drag mode */
+
+.touch-drag-zone {
+  display: none;
+}
+
+body.touch-mode-drag .touch-group--move,
+body.touch-mode-drag .touch-group--jump {
+  display: none;
+}
+
+body.touch-mode-drag .touch-drag-zone {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  background: transparent;
+  pointer-events: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.touch-mode-drag.screen-playing .touch-drag-zone {
+  pointer-events: auto;
+}
+
+body.touch-mode-drag.screen-playing .touch-drag-zone::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 18%;
+  bottom: 18%;
+  width: 1px;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(200, 215, 240, 0.18) 30%,
+    rgba(200, 215, 240, 0.18) 70%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+.touch-drag-hint {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(13, 15, 20, 0.6);
+  color: rgba(240, 244, 250, 0.85);
+  font: 600 12px/1.2 'Inter', system-ui, sans-serif;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+
+body.touch-mode-drag.screen-playing .touch-drag-zone:not(.is-used) .touch-drag-hint {
+  display: block;
+  animation: touch-hint-fade 5s ease forwards;
+}
+
+@keyframes touch-hint-fade {
+  0% { opacity: 0; }
+  10% { opacity: 1; }
+  75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ------------------------------------------------------------ menu screens */
+
+/* Title / pause / victory: hide everything but the MENU button */
+body.screen-menu .touch-group--move,
+body.screen-menu .touch-group--jump,
+body.screen-menu .touch-drag-zone {
+  display: none !important;
+}
+
+body.screen-menu .touch-group--top .touch-btn:not([data-ui='menu']) {
+  display: none !important;
 }
 
 /* Hide touch overlay when any modal or dev panel is open */
 .modal:not(.hidden) ~ .touch-controls,
 .dev-panel:not(.hidden) ~ .touch-controls {
   display: none !important;
+}
+
+/* ------------------------------------------------------------ rotate prompt */
+
+#rotate-overlay {
+  display: none;
+}
+
+@media (orientation: portrait) {
+  body.is-touch:not(.portrait-ok) #rotate-overlay {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(13, 15, 20, 0.96);
+    color: #f0f4fa;
+    font-family: 'Inter', system-ui, sans-serif;
+    text-align: center;
+  }
+}
+
+#rotate-overlay .rotate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  max-width: 300px;
+}
+
+#rotate-overlay .rotate-icon {
+  font-size: 56px;
+  animation: rotate-hint 2.2s ease-in-out infinite;
+}
+
+#rotate-overlay .rotate-text {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+#rotate-overlay .rotate-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 2px solid rgba(160, 180, 210, 0.55);
+  background: rgba(24, 32, 48, 0.9);
+  color: #f7fafc;
+  font: 700 15px 'Inter', system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@keyframes rotate-hint {
+  0%, 30% { transform: rotate(0deg); }
+  55%, 85% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
 }

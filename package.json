@@ -1,12 +1,15 @@
 {
   "name": "jump-clone",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "rolldown ./scripts/tests.ts --format esm --platform node --file ./.cache/tests.mjs && node ./.cache/tests.mjs",
+    "verify": "rolldown ./scripts/verify-tower.ts --format esm --platform node --file ./.cache/verify.mjs && node ./.cache/verify.mjs",
+    "icons": "node scripts/gen-icons.mjs"
   },
   "devDependencies": {
     "@vitejs/devtools": "^0.8.3",
@@ -16,7 +19,7 @@
     "vite": "^8.4.0"
   },
   "dependencies": {
-    "git": "^0.1.5",
+    "@netlify/blobs": "^11.1.12",
     "peerjs": "^1.5.5"
   }
 }

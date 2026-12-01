@@ -3,6 +3,7 @@ import {
   devConfig,
   resetDevConfig,
   saveDevConfig,
+  setPhysicsValue,
   type DevPhysicsConfig,
   type EditorBrush,
 } from '../config/devConfig';
@@ -20,6 +21,15 @@ export interface DevPanelActions {
   resetTower: () => void;
   copyTowerTs: () => Promise<void>;
   onClose: () => void;
+  undo: () => void;
+  redo: () => void;
+  canUndo: () => boolean;
+  canRedo: () => boolean;
+  getFloorInfo: () => { floor: number; name: string; wind: number };
+  setFloorInfo: (name: string, wind: number) => void;
+  getShareLink: () => Promise<string>;
+  importShareCode: (code: string) => Promise<boolean>;
+  playFromHere: () => void;
 }
 
 type DevTab = 'cheats' | 'physics' | 'levels' | 'config';
@@ -37,11 +47,13 @@ const PHYSICS_SLIDERS: readonly SliderDef[] = [
   { key: 'gravity', label: 'Gravity', min: 300, max: 2400, step: 25 },
   { key: 'walkSpeed', label: 'Walk Speed', min: 20, max: 260, step: 5 },
   { key: 'maxJumpVy', label: 'Max Jump Power', min: 250, max: 1100, step: 10 },
-  { key: 'minJumpVy', label: 'Min Tap Hop', min: 60, max: 400, step: 10 },
+  { key: 'minJumpVy', label: 'Min Tap Hop', min: 0, max: 400, step: 10 },
   { key: 'jumpVx', label: 'Jump Horizontal Speed', min: 60, max: 320, step: 5 },
   { key: 'maxChargeTime', label: 'Max Charge Time (s)', min: 0.15, max: 1.5, step: 0.05 },
   { key: 'wallBounceRestitution', label: 'Wall Bounce Factor', min: 0, max: 1.2, step: 0.05 },
-  { key: 'splatFallVelocity', label: 'Splat Threshold Velocity', min: 250, max: 1200, step: 25 },
+  { key: 'splatFallDistance', label: 'Splat Fall Distance (px)', min: 40, max: 1200, step: 10 },
+  { key: 'splatDuration', label: 'Splat Stun (s)', min: 0, max: 3, step: 0.1 },
+  { key: 'maxFallSpeed', label: 'Max Fall Speed', min: 100, max: 900, step: 10 },
   { key: 'iceFriction', label: 'Ice Friction', min: 10, max: 250, step: 5 },
   { key: 'snowWalkSpeed', label: 'Snow Walk Speed', min: 0, max: 100, step: 5 },
   { key: 'windStrength', label: 'Wind Force', min: 0, max: 400, step: 10 },
@@ -57,6 +69,16 @@ const BRUSHES: readonly { id: EditorBrush; label: string }[] = [
   { id: 'D', label: 'Decoy (D)' },
   { id: 'H', label: 'Hidden (H)' },
   { id: 'W', label: 'Warp (W)' },
+  { id: 'B', label: 'Spring (B)' },
+  { id: '=', label: 'One-way (=)' },
+  { id: 'C', label: 'Crumble (C)' },
+  { id: 'G', label: 'Gear A (G)' },
+  { id: 'g', label: 'Gear B (g)' },
+  { id: '<', label: 'Belt (<)' },
+  { id: '>', label: 'Belt (>)' },
+  { id: '^', label: 'Updraft (^)' },
+  { id: 'R', label: 'Relic (R)' },
+  { id: 'PICK', label: 'Eyedropper' },
   { id: 'TP', label: 'Click Warp' },
 ];
 
@@ -75,7 +97,8 @@ export class DevPanel {
     return !this.root.classList.contains('hidden');
   }
 
-  public open(): void {
+  public open(tab?: DevTab): void {
+    if (tab) this.activeTab = tab;
     this.root.classList.remove('hidden');
     this.render();
   }
@@ -191,11 +214,18 @@ export class DevPanel {
     }
 
     if (this.activeTab === 'levels') {
+      const floorInfo = this.actions.getFloorInfo();
       return `
         <div class="dev-section">
           <div class="dev-section-title">Live Canvas Tile Editor</div>
           ${this.toggleRow('tileEditMode', 'Enable Canvas Click/Drag Paint', devConfig.editor.tileEditMode)}
           ${this.toggleRow('showGrid', 'Show Tile Grid Overlay', devConfig.editor.showGrid)}
+          ${this.toggleRow('rectMode', 'Rectangle Fill (or Shift-drag)', devConfig.editor.rectMode)}
+          <div class="dev-btn-row">
+            <button type="button" class="dev-btn" id="dev-undo" ${this.actions.canUndo() ? '' : 'disabled'}>Undo (Ctrl+Z)</button>
+            <button type="button" class="dev-btn" id="dev-redo" ${this.actions.canRedo() ? '' : 'disabled'}>Redo (Ctrl+Y)</button>
+            <button type="button" class="dev-btn dev-btn--primary" id="dev-play-here">Play From Here</button>
+          </div>
           <p style="color:#94a3b8;font-size:11px;line-height:1.4">
             Close drawer after enabling paint mode. Left-click/drag paints tiles; right-click erases to Air.
           </p>
@@ -214,9 +244,19 @@ export class DevPanel {
             <button type="button" class="dev-btn dev-btn--primary" id="dev-add-floor">+ Add New Top Floor</button>
             <button type="button" class="dev-btn" id="dev-remove-floor">- Remove Top Floor</button>
           </div>
+          <div class="dev-section-title">Floor ${floorInfo.floor} Settings</div>
+          <div class="dev-btn-row" style="align-items:center">
+            <input id="dev-floor-name" value="${floorInfo.name.replace(/"/g, '')}" maxlength="24" style="flex:2;min-width:0;background:#0b0e15;color:#fff;border:1px solid #4a5568;border-radius:5px;padding:6px" />
+            <input id="dev-floor-wind" type="number" min="0" max="2" step="0.05" value="${floorInfo.wind}" title="Wind multiplier" style="flex:1;min-width:0;background:#0b0e15;color:#fff;border:1px solid #4a5568;border-radius:5px;padding:6px" />
+            <button type="button" class="dev-btn" id="dev-floor-save">Apply</button>
+          </div>
+          <div class="dev-btn-row">
+            <button type="button" class="dev-btn dev-btn--primary" id="dev-share-tower">Get Share Link</button>
+            <button type="button" class="dev-btn" id="dev-import-tower">Import Share Code</button>
+          </div>
           <div class="dev-btn-row">
             <button type="button" class="dev-btn" id="dev-copy-tower">Copy Tower TS</button>
-            <button type="button" class="dev-btn dev-btn--danger" id="dev-reset-tower">Reset 10-Floor Tower</button>
+            <button type="button" class="dev-btn dev-btn--danger" id="dev-reset-tower">Reset Default Tower</button>
           </div>
         </div>
       `;
@@ -238,7 +278,7 @@ export class DevPanel {
         <p style="color:#94a3b8;font-size:11px;line-height:1.5">
           • Press <b>\`</b> or <b>F2</b> for Dev Config<br/>
           • Secret Warps: Hidden walls on <b>Floor 2</b> (right) &amp; <b>Floor 6</b> (left)<br/>
-          • Hidden Shortcut: Upper-right wall on <b>Floor 9</b><br/>
+          • Hidden Relic Pocket: Upper-right wall on <b>Floor 9</b><br/>• Level maker: open the game with <code>?edit</code><br/>
           • Console API: <code>window.__CROWN_DEV__</code>
         </p>
       </div>
@@ -271,6 +311,8 @@ export class DevPanel {
           devConfig.editor.tileEditMode = input.checked;
         } else if (key === 'showGrid') {
           devConfig.editor.showGrid = input.checked;
+        } else if (key === 'rectMode') {
+          devConfig.editor.rectMode = input.checked;
         } else if (key in devConfig.cheats) {
           (devConfig.cheats as unknown as Record<string, boolean>)[key] = input.checked;
         }
@@ -283,10 +325,9 @@ export class DevPanel {
       slider.addEventListener('input', () => {
         const key = slider.dataset.physicsKey as keyof DevPhysicsConfig;
         const val = Number(slider.value);
-        devConfig.physics[key] = val;
+        setPhysicsValue(key, val);
         const readout = this.root.querySelector<HTMLElement>(`[data-val-for="${key}"]`);
         if (readout) readout.textContent = String(val);
-        saveDevConfig();
       });
     });
 
@@ -355,6 +396,33 @@ export class DevPanel {
       this.render();
     });
 
+    this.root.querySelector('#dev-undo')?.addEventListener('click', () => {
+      this.actions.undo();
+      this.render();
+    });
+    this.root.querySelector('#dev-redo')?.addEventListener('click', () => {
+      this.actions.redo();
+      this.render();
+    });
+    this.root.querySelector('#dev-play-here')?.addEventListener('click', () => this.actions.playFromHere());
+    this.root.querySelector('#dev-floor-save')?.addEventListener('click', () => {
+      const name = (this.root.querySelector('#dev-floor-name') as HTMLInputElement | null)?.value ?? '';
+      const wind = Number((this.root.querySelector('#dev-floor-wind') as HTMLInputElement | null)?.value ?? 0);
+      this.actions.setFloorInfo(name, Number.isFinite(wind) ? wind : 0);
+      this.setStatus('Floor settings saved');
+    });
+    this.root.querySelector('#dev-share-tower')?.addEventListener('click', () => {
+      void this.actions.getShareLink().then((msg) => this.setStatus(msg));
+    });
+    this.root.querySelector('#dev-import-tower')?.addEventListener('click', () => {
+      const code = window.prompt('Paste a share code or ?tower= link:');
+      if (!code) return;
+      void this.actions.importShareCode(code).then((ok) => {
+        this.setStatus(ok ? 'Imported shared tower!' : 'Invalid share code.');
+        this.render();
+      });
+    });
+
     this.root.querySelector('#dev-copy-tower')?.addEventListener('click', () => {
       void this.actions.copyTowerTs().then(() => {
         this.setStatus('Copied TEST_TOWER_ASCII TypeScript to clipboard!');
@@ -363,7 +431,7 @@ export class DevPanel {
 
     this.root.querySelector('#dev-reset-tower')?.addEventListener('click', () => {
       this.actions.resetTower();
-      this.setStatus('Restored default 10-floor tower');
+      this.setStatus('Restored default tower');
       this.render();
     });
 

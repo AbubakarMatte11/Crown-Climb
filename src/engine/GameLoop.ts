@@ -1,7 +1,8 @@
 import { GAME_CONFIG } from '../config/constants';
 
 export type UpdateFn = (dt: number) => void;
-export type RenderFn = () => void;
+/** alpha = how far (0..1) real time is between the last two fixed ticks (render interpolation) */
+export type RenderFn = (alpha: number) => void;
 
 export class GameLoop {
   private rafId: number | null = null;
@@ -46,7 +47,7 @@ export class GameLoop {
       this.accumulator -= GAME_CONFIG.FIXED_DT;
     }
 
-    this.onRender();
+    this.onRender(Math.min(1, this.accumulator / GAME_CONFIG.FIXED_DT));
     this.rafId = requestAnimationFrame(this.tick);
   };
 }

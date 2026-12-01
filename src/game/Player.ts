@@ -1,17 +1,17 @@
-import { GAME_CONFIG, PLAYER_PHYSICS } from '../config/constants';
+import { BLOCK_PHYSICS, GAME_CONFIG, PLAYER_PHYSICS } from '../config/constants';
 import { devConfig } from '../config/devConfig';
 import { Animator, type AnimationClip } from '../engine/Animator';
-import type { InputManager } from '../engine/InputManager';
-import type { SoundManager } from '../engine/SoundManager';
+import type { InputSource } from '../engine/InputSource';
 import type { SpriteSheet } from '../engine/SpriteSheet';
 import { rectsOverlap } from './collision';
-import type { TileMap } from './TileMap';
+import type { CollisionQuery, TileMap } from './TileMap';
 import {
   TILE,
   type FacingDirection,
   type GroundSurface,
   type PlayerState,
   type Rect,
+  type SolidTile,
 } from './types';
 
 type PlayerAnim =
@@ -33,14 +33,75 @@ const PLAYER_CLIPS: Record<PlayerAnim, AnimationClip> = {
   splat: { frames: [7], fps: 1, loop: false },
 };
 
+const STEP_INTERVAL = 0.27;
+
+/** Things that happened during one tick (sound, particles, haptics and saves react to these) */
+export type PlayerEvent =
+  | { type: 'jump'; ratio: number; x: number; y: number }
+  | { type: 'charge-full' }
+  | { type: 'land'; surface: GroundSurface; fallDistance: number; x: number; y: number }
+  | { type: 'splat'; fallDistance: number; x: number; y: number }
+  | { type: 'bounce'; x: number; y: number; dir: number }
+  | { type: 'bonk'; x: number; y: number }
+  | { type: 'spring'; col: number; row: number; x: number; y: number }
+  | { type: 'step'; surface: GroundSurface; x: number; y: number }
+  | { type: 'recover' };
+
+export interface PlayerSnapshot {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  state: PlayerState;
+  facing: FacingDirection;
+  chargeTimer: number;
+  splatTimer: number;
+  recoverTimer: number;
+  hasBounced: boolean;
+  groundSurface: GroundSurface;
+  snowSink: number;
+  apexY: number;
+  jumps: number;
+  falls: number;
+}
+
+const PLAYER_STATES: ReadonlySet<string> = new Set(['idle', 'walking', 'charging', 'airborne', 'sliding', 'splat']);
+
 function moveToward(current: number, target: number, maxDelta: number): number {
   if (Math.abs(target - current) <= maxDelta) return target;
   return current + Math.sign(target - current) * maxDelta;
 }
 
+function surfaceForTile(tile: SolidTile['tile']): GroundSurface {
+  switch (tile) {
+    case TILE.ICE:
+      return 'ice';
+    case TILE.SNOW:
+      return 'snow';
+    case TILE.SPRING:
+      return 'spring';
+    case TILE.BELT_LEFT:
+      return 'belt-left';
+    case TILE.BELT_RIGHT:
+      return 'belt-right';
+    case TILE.CRUMBLE:
+      return 'crumble';
+    case TILE.GEAR_A:
+    case TILE.GEAR_B:
+      return 'gear';
+    case TILE.ONEWAY:
+      return 'oneway';
+    default:
+      return 'normal';
+  }
+}
+
 export class Player {
   public x: number;
   public y: number;
+  /** Position at the start of the last tick (render interpolation) */
+  public prevX: number;
+  public prevY: number;
   public readonly width = PLAYER_PHYSICS.WIDTH;
   public readonly height = PLAYER_PHYSICS.HEIGHT;
 
@@ -51,51 +112,121 @@ export class Player {
 
   private chargeTimer = 0;
   private splatTimer = 0;
+  private recoverTimer = 0;
   private hasBounced = false;
   private readonly animator = new Animator<PlayerAnim>(PLAYER_CLIPS, 'idle');
   private groundSurface: GroundSurface = 'normal';
   private snowSink = 0;
+  /** Highest point (smallest y) of the current airborne phase */
+  private apexY = 0;
+  private stepTimer = 0;
+
+  /** Visual-only squash after landing */
+  private landSquash = 0;
 
   public jumps = 0;
   public falls = 0;
 
+  /** Mirror/NG+ modifier: snow no longer cushions long falls */
+  public snowCushions = true;
+
+  /** Assist mode: long falls never splat (run is marked assisted) */
+  public noSplat = false;
+
+  /** Events produced during the last update (drained by GameSim) */
+  public readonly events: PlayerEvent[] = [];
+
   constructor(
     startX: number,
     startY: number,
-    private readonly spriteSheet: SpriteSheet,
-    private readonly sound: SoundManager,
-    private readonly onLand?: () => void
+    private readonly spriteSheet: SpriteSheet | null
   ) {
     this.x = startX;
     this.y = startY;
+    this.prevX = startX;
+    this.prevY = startY;
+    this.apexY = startY;
   }
 
   public reset(startX: number, startY: number): void {
     this.x = startX;
     this.y = startY;
+    this.prevX = startX;
+    this.prevY = startY;
     this.vx = 0;
     this.vy = 0;
     this.state = 'idle';
     this.facing = 1;
     this.chargeTimer = 0;
     this.splatTimer = 0;
+    this.recoverTimer = 0;
     this.hasBounced = false;
     this.jumps = 0;
     this.falls = 0;
     this.groundSurface = 'normal';
     this.snowSink = 0;
+    this.apexY = startY;
+    this.stepTimer = 0;
+    this.landSquash = 0;
+    this.events.length = 0;
   }
 
   public teleport(targetX: number, targetY: number): void {
     this.x = targetX;
     this.y = targetY;
+    this.prevX = targetX;
+    this.prevY = targetY;
     this.vx = 0;
     this.vy = 0;
     this.chargeTimer = 0;
     this.splatTimer = 0;
+    this.recoverTimer = 0;
     this.hasBounced = false;
     this.state = 'airborne';
     this.snowSink = 0;
+    this.apexY = targetY;
+  }
+
+  public getSnapshot(): PlayerSnapshot {
+    return {
+      x: this.x,
+      y: this.y,
+      vx: this.vx,
+      vy: this.vy,
+      state: this.state,
+      facing: this.facing,
+      chargeTimer: this.chargeTimer,
+      splatTimer: this.splatTimer,
+      recoverTimer: this.recoverTimer,
+      hasBounced: this.hasBounced,
+      groundSurface: this.groundSurface,
+      snowSink: this.snowSink,
+      apexY: this.apexY,
+      jumps: this.jumps,
+      falls: this.falls,
+    };
+  }
+
+  public applySnapshot(s: Partial<PlayerSnapshot>): void {
+    const num = (v: unknown, fallback: number): number =>
+      typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+    this.x = num(s.x, this.x);
+    this.y = num(s.y, this.y);
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.vx = num(s.vx, 0);
+    this.vy = num(s.vy, 0);
+    this.state = typeof s.state === 'string' && PLAYER_STATES.has(s.state) ? s.state : 'airborne';
+    this.facing = s.facing === -1 ? -1 : 1;
+    this.chargeTimer = num(s.chargeTimer, 0);
+    this.splatTimer = num(s.splatTimer, 0);
+    this.recoverTimer = num(s.recoverTimer, 0);
+    this.hasBounced = Boolean(s.hasBounced);
+    this.groundSurface = (s.groundSurface as GroundSurface) ?? 'normal';
+    this.snowSink = num(s.snowSink, 0);
+    this.apexY = num(s.apexY, this.y);
+    this.jumps = Math.max(0, Math.floor(num(s.jumps, 0)));
+    this.falls = Math.max(0, Math.floor(num(s.falls, 0)));
   }
 
   public get centerY(): number {
@@ -103,6 +234,7 @@ export class Player {
   }
 
   public get chargeRatio(): number {
+    if (this.state !== 'charging') return 0;
     const maxTime = Math.max(0.05, devConfig.physics.maxChargeTime);
     return Math.min(1, this.chargeTimer / maxTime);
   }
@@ -119,12 +251,21 @@ export class Player {
     return this.groundSurface;
   }
 
+  /** True while standing on something (crumble ledges react to this) */
+  public get isStanding(): boolean {
+    return this.state === 'idle' || this.state === 'walking' || this.state === 'charging' || this.state === 'splat';
+  }
+
   public update(
     dt: number,
-    input: InputManager,
+    input: InputSource,
     tileMap: TileMap,
     windForceX = 0
   ): void {
+    this.prevX = this.x;
+    this.prevY = this.y;
+    if (this.landSquash > 0) this.landSquash = Math.max(0, this.landSquash - dt);
+
     // Dev Cheat: Noclip Free Fly
     if (devConfig.cheats.noclipFly) {
       this.handleNoclipFly(dt, input, tileMap);
@@ -132,6 +273,8 @@ export class Player {
       this.syncAnimation(dt);
       return;
     }
+
+    this.unstick(tileMap);
 
     switch (this.state) {
       case 'idle':
@@ -155,7 +298,7 @@ export class Player {
         }
         break;
       case 'splat':
-        this.handleSplatState(dt);
+        this.handleSplatState(dt, input);
         break;
     }
 
@@ -166,12 +309,55 @@ export class Player {
       this.state !== 'airborne' &&
       this.state !== 'sliding';
     this.snowSink = inSnow ? moveToward(this.snowSink, 7, 65 * dt) : 0;
+
+    if (this.state === 'walking') {
+      this.stepTimer += dt;
+      if (this.stepTimer >= STEP_INTERVAL) {
+        this.stepTimer -= STEP_INTERVAL;
+        this.events.push({ type: 'step', surface: this.groundSurface, x: this.x + this.width / 2, y: this.y + this.height });
+      }
+    } else {
+      this.stepTimer = STEP_INTERVAL * 0.6;
+    }
+
     this.syncAnimation(dt);
+  }
+
+  /** Pushes the knight out of solid tiles (after warps, editor paint or bad saves) */
+  public unstick(tileMap: TileMap): boolean {
+    const overlapping = (bx: number, by: number): boolean => {
+      const b = { x: bx, y: by, width: this.width, height: this.height };
+      return tileMap.getSolidRectsNear(b).some((s) => rectsOverlap(b, s));
+    };
+    if (!overlapping(this.x, this.y)) return false;
+    for (let d = 1; d <= 48; d++) {
+      const candidates: [number, number][] = [
+        [0, -d],
+        [-d, 0],
+        [d, 0],
+        [0, d],
+        [-d, -d],
+        [d, -d],
+      ];
+      for (const [dx, dy] of candidates) {
+        const nx = this.x + dx;
+        const ny = this.y + dy;
+        if (nx < GAME_CONFIG.TILE_SIZE || nx + this.width > GAME_CONFIG.VIRTUAL_WIDTH - GAME_CONFIG.TILE_SIZE) continue;
+        if (!overlapping(nx, ny)) {
+          this.x = nx;
+          this.y = ny;
+          this.prevX = nx;
+          this.prevY = ny;
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private handleNoclipFly(
     dt: number,
-    input: InputManager,
+    input: InputSource,
     tileMap: TileMap
   ): void {
     const flySpeed = 280;
@@ -196,36 +382,66 @@ export class Player {
     this.y = Math.max(minY, Math.min(maxY, this.y));
     this.state = 'airborne';
     this.hasBounced = false;
+    this.apexY = this.y;
   }
 
-  public render(ctx: CanvasRenderingContext2D): void {
-    const spriteX = this.x - (this.spriteSheet.frameWidth - this.width) / 2;
-    const spriteY = this.y + this.height - this.spriteSheet.frameHeight;
+  /**
+   * @param alpha render interpolation between the previous and current tick (0..1)
+   */
+  public render(ctx: CanvasRenderingContext2D, alpha = 1): void {
+    const sheet = this.spriteSheet;
+    if (!sheet) return;
+    const rx = this.prevX + (this.x - this.prevX) * alpha;
+    const ry = this.prevY + (this.y - this.prevY) * alpha;
+    const spriteX = rx - (sheet.frameWidth - this.width) / 2;
+    const spriteY = ry + this.height - sheet.frameHeight;
     const sinkPx = Math.round(this.snowSink);
 
+    // Squash & stretch around the feet
+    let sx = 1;
+    let sy = 1;
+    if (this.state === 'charging') {
+      const r = this.chargeRatio;
+      sx = 1 + 0.08 * r;
+      sy = 1 - 0.1 * r;
+    } else if (this.landSquash > 0) {
+      const k = this.landSquash / 0.16;
+      sx = 1 + 0.14 * k;
+      sy = 1 - 0.14 * k;
+    } else if (this.state === 'airborne' && this.vy < -200) {
+      sx = 0.94;
+      sy = 1.06;
+    }
+    const feetX = rx + this.width / 2;
+    const feetY = ry + this.height;
+
+    const drawSprite = (yOffset: number): void => {
+      ctx.save();
+      if (sx !== 1 || sy !== 1) {
+        ctx.translate(feetX, feetY + yOffset);
+        ctx.scale(sx, sy);
+        ctx.translate(-feetX, -(feetY + yOffset));
+      }
+      sheet.drawFrame(ctx, this.animator.currentFrame, spriteX, spriteY + yOffset, this.facing === -1);
+      ctx.restore();
+    };
+
     if (sinkPx > 0) {
-      const groundY = Math.round(this.y + this.height);
+      const groundY = Math.round(ry + this.height);
 
       ctx.save();
       ctx.beginPath();
       ctx.rect(
         spriteX - 4,
         spriteY - 8,
-        this.spriteSheet.frameWidth + 8,
+        sheet.frameWidth + 8,
         groundY - (spriteY - 8)
       );
       ctx.clip();
-
-      this.spriteSheet.drawFrame(
-        ctx,
-        this.animator.currentFrame,
-        spriteX,
-        spriteY + sinkPx,
-        this.facing === -1
-      );
+      drawSprite(sinkPx);
       ctx.restore();
 
-      const cx = this.x + this.width / 2;
+      const cx = rx + this.width / 2;
       ctx.fillStyle = '#e2e8f0';
       ctx.beginPath();
       ctx.roundRect(cx - 10, groundY - 3, 20, 5, 3);
@@ -238,20 +454,14 @@ export class Player {
       ctx.arc(cx + 6, groundY - 2, 3, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      this.spriteSheet.drawFrame(
-        ctx,
-        this.animator.currentFrame,
-        spriteX,
-        spriteY,
-        this.facing === -1
-      );
+      drawSprite(0);
     }
 
     // Crisp rounded jump charge bar
     if (this.state === 'charging') {
       const barW = 20;
-      const barX = this.x + this.width / 2 - barW / 2;
-      const barY = this.y - 7 + sinkPx;
+      const barX = rx + this.width / 2 - barW / 2;
+      const barY = ry - 7 + sinkPx;
       ctx.fillStyle = 'rgba(13, 16, 24, 0.85)';
       ctx.beginPath();
       ctx.roundRect(barX - 1, barY - 1, barW + 2, 5, 2.5);
@@ -272,7 +482,7 @@ export class Player {
       ctx.save();
       ctx.strokeStyle = devConfig.cheats.noclipFly ? '#63b3ed' : '#68d391';
       ctx.lineWidth = 1;
-      ctx.strokeRect(this.x, this.y, this.width, this.height);
+      ctx.strokeRect(rx, ry, this.width, this.height);
       ctx.restore();
     }
   }
@@ -299,9 +509,15 @@ export class Player {
     this.animator.update(dt);
   }
 
+  private beltVx(): number {
+    if (this.groundSurface === 'belt-left') return -BLOCK_PHYSICS.BELT_SPEED;
+    if (this.groundSurface === 'belt-right') return BLOCK_PHYSICS.BELT_SPEED;
+    return 0;
+  }
+
   private handleGroundedState(
     dt: number,
-    input: InputManager,
+    input: InputSource,
     windForceX: number
   ): void {
     const p = devConfig.physics;
@@ -310,7 +526,7 @@ export class Player {
 
     if (input.wasJustPressed('jump')) {
       if (this.groundSurface !== 'ice') {
-        this.vx = 0;
+        this.vx = this.beltVx();
       }
       this.chargeTimer = 0;
       this.state = 'charging';
@@ -338,13 +554,13 @@ export class Player {
       this.vx = moveToward(this.vx, targetVx, rate * dt);
       this.vx += windForceX * 0.35 * dt;
     } else {
-      this.vx = targetVx;
+      this.vx = targetVx + this.beltVx();
     }
   }
 
   private handleChargingState(
     dt: number,
-    input: InputManager,
+    input: InputSource,
     windForceX: number
   ): void {
     const p = devConfig.physics;
@@ -352,10 +568,12 @@ export class Player {
       this.vx = moveToward(this.vx, 0, p.iceFriction * dt);
       this.vx += windForceX * 0.35 * dt;
     } else {
-      this.vx = 0;
+      this.vx = this.beltVx();
     }
 
+    const before = this.chargeRatio;
     this.chargeTimer += dt;
+    if (before < 1 && this.chargeRatio >= 1) this.events.push({ type: 'charge-full' });
 
     const left = input.isDown('left');
     const right = input.isDown('right');
@@ -363,7 +581,7 @@ export class Player {
     if (right && !left) this.facing = 1;
 
     const reachedMax = this.chargeTimer >= p.maxChargeTime;
-    if (reachedMax || input.wasJustReleased('jump')) {
+    if (reachedMax || input.wasJustReleased('jump') || !input.isDown('jump')) {
       this.launchJump(left, right);
     }
   }
@@ -376,8 +594,10 @@ export class Player {
 
   private launchJump(left: boolean, right: boolean): void {
     const p = devConfig.physics;
-    const ratio = this.chargeRatio;
-    const jumpSpeedY = p.minJumpVy + (p.maxJumpVy - p.minJumpVy) * ratio;
+    const maxTime = Math.max(0.05, p.maxChargeTime);
+    const ratio = Math.min(1, this.chargeTimer / maxTime);
+    const boost = this.groundSurface === 'spring' ? BLOCK_PHYSICS.SPRING_JUMP_BOOST : 1;
+    const jumpSpeedY = (p.minJumpVy + (p.maxJumpVy - p.minJumpVy) * ratio) * boost;
 
     this.vy = -jumpSpeedY;
 
@@ -394,137 +614,256 @@ export class Player {
     this.chargeTimer = 0;
     this.hasBounced = false;
     this.state = 'airborne';
-    this.sound.play('jump');
+    this.apexY = this.y;
     this.jumps++;
+    this.events.push({ type: 'jump', ratio, x: this.x + this.width / 2, y: this.y + this.height });
   }
 
-  private handleSplatState(dt: number): void {
+  private handleSplatState(dt: number, input: InputSource): void {
     this.vx = 0;
-    this.splatTimer -= dt;
-    if (this.splatTimer <= 0) {
-      this.splatTimer = 0;
-      this.state = 'idle';
+    if (this.splatTimer > 0) {
+      this.splatTimer -= dt;
+      if (this.splatTimer <= 0) {
+        this.splatTimer = 0;
+        this.recoverTimer = PLAYER_PHYSICS.SPLAT_AUTO_RECOVER;
+      }
+      return;
     }
+    this.recoverTimer -= dt;
+    const wantsUp =
+      input.wasJustPressed('jump') ||
+      input.wasJustPressed('left') ||
+      input.wasJustPressed('right') ||
+      input.isDown('left') ||
+      input.isDown('right');
+    if (wantsUp || this.recoverTimer <= 0) {
+      this.recoverTimer = 0;
+      this.state = 'idle';
+      this.events.push({ type: 'recover' });
+    }
+  }
+
+  private query(axis: 'x' | 'y', prevX: number, prevY: number): CollisionQuery {
+    return {
+      axis,
+      vx: this.vx,
+      vy: this.vy,
+      prevX,
+      prevY,
+      width: this.width,
+      height: this.height,
+    };
   }
 
   private applyPhysicsAndCollisions(dt: number, tileMap: TileMap): void {
     const p = devConfig.physics;
 
-    this.x += this.vx * dt;
-    const xSolids = tileMap.getSolidRectsNear(this.getBounds());
-    for (const solid of xSolids) {
-      if (!rectsOverlap(this.getBounds(), solid)) continue;
-
-      if (this.vx > 0) {
-        this.x = solid.x - this.width;
-      } else if (this.vx < 0) {
-        this.x = solid.x + solid.width;
+    // Updraft columns lift you while airborne (never slow a faster rise)
+    if (this.state === 'airborne' && tileMap.isInUpdraft(this.getBounds())) {
+      if (this.vy > -BLOCK_PHYSICS.UPDRAFT_MAX_RISE) {
+        this.vy = Math.max(-BLOCK_PHYSICS.UPDRAFT_MAX_RISE, this.vy - BLOCK_PHYSICS.UPDRAFT_ACCEL * dt);
       }
-
-      if (this.state === 'airborne') {
-        this.vx = -this.vx * p.wallBounceRestitution;
-        this.hasBounced = true;
-        this.sound.play('bounce');
-      } else {
-        this.vx = 0;
-      }
-      break;
     }
 
     this.vy = Math.min(this.vy + p.gravity * dt, p.maxFallSpeed);
-    this.y += this.vy * dt;
 
-    let grounded = false;
-    const ySolids = tileMap.getSolidRectsNear(this.getBounds());
-    for (const solid of ySolids) {
-      if (!rectsOverlap(this.getBounds(), solid)) continue;
+    const travel = Math.max(Math.abs(this.vx), Math.abs(this.vy)) * dt;
+    const steps = Math.max(1, Math.ceil(travel / PLAYER_PHYSICS.MAX_STEP_PX));
+    const sdt = dt / steps;
 
-      if (this.vy > 0) {
-        const impactVy = this.vy;
-        this.y = solid.y - this.height;
-        this.vy = 0;
-        grounded = true;
-
-        this.groundSurface =
-          solid.tile === TILE.ICE
-            ? 'ice'
-            : solid.tile === TILE.SNOW
-              ? 'snow'
-              : 'normal';
-
-        if (this.state === 'airborne' || this.state === 'sliding') {
-          this.hasBounced = false;
-
-          if (this.groundSurface === 'ice') {
-            this.vx *= p.iceLandKeep;
-          } else {
-            this.vx = 0;
-          }
-
-          const shouldSplat =
-            !devConfig.cheats.godModeNoSplat &&
-            this.state === 'airborne' &&
-            this.groundSurface !== 'snow' &&
-            impactVy >= p.splatFallVelocity;
-
-          if (shouldSplat) {
-            this.state = 'splat';
-            this.splatTimer = p.splatDuration;
-            this.falls++;
-            this.sound.play('splat');
-          } else {
-            this.state = 'idle';
-            this.sound.play('land');
-          }
-          this.onLand?.();
-        }
-      } else if (this.vy < 0) {
-        this.y = solid.y + solid.height;
-        this.vy = 0;
+    let landing: SolidTile | null = null;
+    let impactVy = 0;
+    for (let i = 0; i < steps; i++) {
+      this.moveX(sdt, tileMap);
+      const hit = this.moveY(sdt, tileMap);
+      if (hit && hit.kind === 'land') {
+        landing = hit.tile;
+        impactVy = Math.max(impactVy, hit.impactVy);
       }
-      break;
     }
 
-    const onSlope = this.resolveSlopes(tileMap);
+    let grounded = false;
+    if (landing) {
+      grounded = this.onGroundContact(landing, impactVy, tileMap);
+    }
+
+    const onSlope = this.resolveSlopes(tileMap, grounded);
 
     if (!grounded && !onSlope && this.state !== 'airborne') {
       this.chargeTimer = 0;
       this.state = 'airborne';
+      this.apexY = this.y;
+    }
+
+    if (this.state === 'airborne') {
+      this.apexY = Math.min(this.apexY, this.y);
     }
   }
 
-  private resolveSlopes(tileMap: TileMap): boolean {
+  private isLedgeCatch(s: SolidTile): boolean {
+    if (this.state !== 'airborne' || this.vy < 0) return false;
+    if (s.tile === TILE.SLOPE_LEFT || s.tile === TILE.SLOPE_RIGHT) return false;
+    const sink = this.y + this.height - s.y;
+    return sink > 0 && sink <= PLAYER_PHYSICS.LEDGE_TOLERANCE;
+  }
+
+  private moveX(sdt: number, tileMap: TileMap): void {
+    if (this.vx === 0) return;
+    const p = devConfig.physics;
+    const prevX = this.x;
+    this.x += this.vx * sdt;
+
+    const bounds = this.getBounds();
+    const hits = tileMap
+      .getSolidRectsNear(bounds, this.query('x', prevX, this.y))
+      .filter((s) => rectsOverlap(bounds, s) && !this.isLedgeCatch(s));
+    if (hits.length === 0) return;
+
+    if (this.vx > 0) {
+      this.x = Math.min(...hits.map((s) => s.x)) - this.width;
+    } else {
+      this.x = Math.max(...hits.map((s) => s.x + s.width));
+    }
+
+    if (this.state === 'airborne' && Math.abs(this.vx) > 1) {
+      const limit = Math.max(p.jumpVx, p.maxWindVx);
+      const dir = Math.sign(this.vx);
+      this.vx = Math.max(-limit, Math.min(limit, -this.vx * p.wallBounceRestitution));
+      this.hasBounced = true;
+      this.events.push({ type: 'bounce', x: this.x + (dir > 0 ? this.width : 0), y: this.y + this.height / 2, dir });
+    } else {
+      this.vx = 0;
+    }
+  }
+
+  private moveY(
+    sdt: number,
+    tileMap: TileMap
+  ): { kind: 'land'; tile: SolidTile; impactVy: number } | { kind: 'bonk' } | null {
+    if (this.vy === 0) return null;
+    const prevY = this.y;
+    this.y += this.vy * sdt;
+
+    const bounds = this.getBounds();
+    const hits = tileMap
+      .getSolidRectsNear(bounds, this.query('y', this.x, prevY))
+      .filter((s) => rectsOverlap(bounds, s));
+    if (hits.length === 0) return null;
+
+    if (this.vy > 0) {
+      const top = Math.min(...hits.map((s) => s.y));
+      this.y = top - this.height;
+      const cx = this.x + this.width / 2;
+      const atTop = hits.filter((s) => s.y === top);
+      const tile = atTop.find((s) => cx >= s.x && cx < s.x + s.width) ?? atTop[0];
+      const impactVy = this.vy;
+      this.vy = 0;
+      return { kind: 'land', tile, impactVy };
+    }
+
+    const bottom = Math.max(...hits.map((s) => s.y + s.height));
+    this.y = bottom;
+    const speed = this.vy;
+    this.vy = 0;
+    if (this.state === 'airborne' && speed < -60) {
+      this.events.push({ type: 'bonk', x: this.x + this.width / 2, y: this.y });
+      return { kind: 'bonk' };
+    }
+    return null;
+  }
+
+  /** Handles touching the ground; returns false when a spring launched the knight */
+  private onGroundContact(tile: SolidTile, impactVy: number, tileMap: TileMap): boolean {
+    const p = devConfig.physics;
+    const surface = surfaceForTile(tile.tile);
+
+    if (this.state !== 'airborne' && this.state !== 'sliding') {
+      this.groundSurface = surface;
+      return true;
+    }
+
+    const fallDistance = Math.max(0, this.y - this.apexY);
+    this.hasBounced = false;
+
+    if (tile.tile === TILE.SPRING && impactVy >= BLOCK_PHYSICS.SPRING_MIN_IMPACT) {
+      this.vy = -Math.min(BLOCK_PHYSICS.SPRING_MAX_LAUNCH, impactVy * BLOCK_PHYSICS.SPRING_RESTITUTION);
+      this.state = 'airborne';
+      this.apexY = this.y;
+      tileMap.pokeSpring(tile.col, tile.row);
+      this.events.push({ type: 'spring', col: tile.col, row: tile.row, x: this.x + this.width / 2, y: this.y + this.height });
+      return false;
+    }
+
+    this.groundSurface = surface;
+    if (surface === 'ice') {
+      this.vx *= p.iceLandKeep;
+    } else {
+      this.vx = 0;
+    }
+
+    const cushioned = surface === 'snow' && this.snowCushions;
+    const shouldSplat =
+      !devConfig.cheats.godModeNoSplat &&
+      !this.noSplat &&
+      this.state === 'airborne' &&
+      !cushioned &&
+      fallDistance >= p.splatFallDistance;
+
+    const fx = this.x + this.width / 2;
+    const fy = this.y + this.height;
+    if (shouldSplat) {
+      this.state = 'splat';
+      this.splatTimer = p.splatDuration;
+      this.recoverTimer = p.splatDuration <= 0 ? PLAYER_PHYSICS.SPLAT_AUTO_RECOVER : 0;
+      this.falls++;
+      this.landSquash = 0.16;
+      this.events.push({ type: 'splat', fallDistance, x: fx, y: fy });
+    } else {
+      this.state = 'idle';
+      this.landSquash = 0.16;
+      this.events.push({ type: 'land', surface, fallDistance, x: fx, y: fy });
+    }
+    return true;
+  }
+
+  private resolveSlopes(tileMap: TileMap, grounded: boolean): boolean {
     if (this.vy < 0) return false;
 
     const slopes = tileMap.getSlopeTilesNear(this.getBounds());
     const feetY = this.y + this.height;
     const slideSpeed = devConfig.physics.slideSpeed;
 
+    let bestSurface = Infinity;
+    let bestType: (typeof slopes)[number]['type'] | null = null;
     for (const slope of slopes) {
+      const left = Math.max(this.x, slope.x);
+      const right = Math.min(this.x + this.width, slope.x + slope.size);
+      if (right <= left) continue;
       const isRightSlope = slope.type === TILE.SLOPE_RIGHT;
-      const probeX = isRightSlope ? this.x + this.width : this.x;
-
-      if (probeX < slope.x || probeX > slope.x + slope.size) continue;
-
-      const relX = probeX - slope.x;
-      const surfaceY = isRightSlope
-        ? slope.y + slope.size - relX
-        : slope.y + relX;
-
-      if (feetY >= surfaceY - 2 && feetY <= slope.y + slope.size + 4) {
-        this.y = surfaceY - this.height;
-        const slideDir: FacingDirection = isRightSlope ? -1 : 1;
-        this.vx = slideDir * slideSpeed;
-        this.vy = slideSpeed;
-        this.facing = slideDir;
-        this.chargeTimer = 0;
-        this.hasBounced = false;
-        this.state = 'sliding';
-        return true;
+      const relX = isRightSlope ? right - slope.x : left - slope.x;
+      const surfaceY = isRightSlope ? slope.y + slope.size - relX : slope.y + relX;
+      if (grounded && surfaceY >= feetY - 0.5) continue;
+      if (feetY >= surfaceY - 2 && feetY <= surfaceY + 12 && surfaceY < bestSurface) {
+        bestSurface = surfaceY;
+        bestType = slope.type;
       }
     }
+    if (bestType === null) return false;
 
-    return false;
+    const newY = bestSurface - this.height;
+    const test = { x: this.x, y: newY, width: this.width, height: this.height };
+    if (tileMap.getSolidRectsNear(test).some((s) => rectsOverlap(test, s))) return false;
+
+    this.y = newY;
+    const slideDir: FacingDirection = bestType === TILE.SLOPE_RIGHT ? -1 : 1;
+    this.vx = slideDir * slideSpeed;
+    this.vy = slideSpeed;
+    this.facing = slideDir;
+    this.chargeTimer = 0;
+    this.hasBounced = false;
+    this.state = 'sliding';
+    this.apexY = this.y;
+    return true;
   }
 
   public getBounds(): Rect {
