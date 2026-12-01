@@ -17,7 +17,8 @@ export const CHAR_TO_TILE: Readonly<Record<string, TileType>> = {
   S: TILE.SNOW,
   D: TILE.DECOY,
   H: TILE.HIDDEN,
-  W: TILE.WARP,
+  // Portals were removed from the game: legacy 'W' tiles load as empty air
+  W: TILE.EMPTY,
   B: TILE.SPRING,
   '=': TILE.ONEWAY,
   C: TILE.CRUMBLE,

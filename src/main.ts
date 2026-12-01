@@ -31,19 +31,18 @@ import { SoundManager } from './engine/SoundManager';
 import { TouchControls } from './engine/TouchControls';
 import { Camera } from './game/Camera';
 import { CheatManager } from './game/CheatManager';
-import { rectsOverlap } from './game/collision';
 import { createKnightSpriteSheet } from './game/createKnightSpriteSheet';
 import { DevPanel } from './game/DevPanel';
 import { GameSim, type SimEvents } from './game/GameSim';
 import { GhostRunner } from './game/Ghost';
 import { LeaderboardModal } from './game/LeaderboardModal';
 import { Particles } from './game/Particles';
-import { PauseMenu, type PauseAction } from './game/PauseMenu';
 import { Records, formatDelta, formatTicks } from './game/Records';
 import { InputRecorder } from './game/Replay';
 import { SceneryRenderer } from './game/SceneryRenderer';
 import { SettingsMenu } from './game/SettingsMenu';
 import { getFloorMeta, setActiveFloorMeta } from './game/testTower';
+import { GameUI, type FloorPreview } from './ui/GameUI';
 import { ROWS_PER_SCREEN } from './game/TileMap';
 import {
   boardKey,
@@ -221,12 +220,6 @@ function drawCrispText(
   ctx.fillText(text, x, y);
 }
 
-interface UiButton {
-  id: string;
-  label: string;
-  rect: Rect;
-}
-
 async function bootstrap(): Promise<void> {
   if (DEV_TOOLS_ENABLED) {
     loadStoredDevConfig();
@@ -246,7 +239,8 @@ async function bootstrap(): Promise<void> {
       baseDef = shared;
       towerSource = 'shared';
     }
-  } else if (DEV_TOOLS_ENABLED) {
+  } else if (EDIT_MODE_REQUESTED) {
+    // Your edited tower only loads in the level maker (?edit); normal play always uses the latest tower
     const custom = loadCustomTowerDef();
     if (custom) {
       baseDef = custom;
@@ -263,7 +257,6 @@ async function bootstrap(): Promise<void> {
   const input = new InputManager();
   const gamepad = new GamepadInput();
   const sound = new SoundManager();
-  const pauseMenu = new PauseMenu(DEV_TOOLS_ENABLED);
   const scenery = new SceneryRenderer();
   const particles = new Particles();
   const knightSheet = createKnightSpriteSheet();
@@ -303,9 +296,7 @@ async function bootstrap(): Promise<void> {
   let runSharedWind = false;
   let splits: number[] = [];
   let ghost: GhostRunner | null = null;
-  let victoryButtons: UiButton[] = [];
   let victoryLockUntil = 0;
-  let victoryStatus = '';
   let victoryPb: { improved: boolean; deltaTicks: number | null } | null = null;
   let shakeTime = 0;
   let shakeMag = 0;
@@ -332,6 +323,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const runEligible = (): boolean =>
+    !practiceMode &&
     !runCheated && !runAssisted && replayValid && !runSharedWind && towerSource !== 'custom';
 
   const persistProgress = (): void => {
@@ -465,7 +457,6 @@ async function bootstrap(): Promise<void> {
     splits = [];
     winTicks = null;
     victoryPb = null;
-    victoryStatus = '';
     particles.clear();
     input.resetToggle();
     camera.follow(player.centerY);
@@ -505,6 +496,7 @@ async function bootstrap(): Promise<void> {
     haptics.enabled = settings.haptics;
     Platform.autoFullscreen = settings.autoFullscreen;
     particles.reducedMotion = settings.reducedMotion;
+    document.body.classList.toggle('reduced-motion', settings.reducedMotion);
     scenery.reducedMotion = settings.reducedMotion;
     windSystem.reducedMotion = settings.reducedMotion;
     tileMap.reducedMotion = settings.reducedMotion;
@@ -709,10 +701,7 @@ async function bootstrap(): Promise<void> {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       onPageHide();
-      if (screen === 'playing' && !mp.isConnected) {
-        pauseMenu.open();
-        screen = 'paused';
-      }
+      if (screen === 'playing' && !mp.isConnected) openPause();
     }
   });
 
@@ -968,51 +957,188 @@ async function bootstrap(): Promise<void> {
     };
   }
 
-  // --- Pause Action Dispatcher ---
+  // --- Practice mode (Floor Select) ---
+  let practiceMode = false;
+  let practiceFloor = 1;
+  let practiceCleared = false;
+
+  /** Lowest standable spot of a floor, nearest the middle */
+  const findFloorSpawn = (floor: number): { x: number; y: number } => {
+    const T = GAME_CONFIG.TILE_SIZE;
+    const screenIdx = Math.max(0, tileMap.totalScreens - floor);
+    const top = screenIdx * ROWS_PER_SCREEN;
+    const cols = Array.from({ length: tileMap.cols - 2 }, (_, i) => i + 1).sort(
+      (a, b) => Math.abs(a - 14.5) - Math.abs(b - 14.5)
+    );
+    for (let r = top + ROWS_PER_SCREEN - 1; r >= top + 2; r--) {
+      for (const c of cols) {
+        if (!tileMap.isSolidAt(c, r)) continue;
+        if (tileMap.isSolidAt(c, r - 1) || tileMap.isSolidAt(c, r - 2)) continue;
+        return { x: c * T, y: r * T - PLAYER_PHYSICS.HEIGHT };
+      }
+    }
+    return { x: 232, y: top * T + 200 };
+  };
+
+  const enterPractice = (floor: number): void => {
+    if (!practiceMode && sim.ticks > 0 && !sim.won) persistProgress();
+    if (inRace) return;
+    practiceMode = true;
+    practiceFloor = Math.max(1, Math.min(tileMap.totalScreens, floor));
+    practiceCleared = false;
+    saveManager.setSlot('practice');
+    resetRun();
+    const spawn = findFloorSpawn(practiceFloor);
+    player.teleport(spawn.x, spawn.y);
+    player.unstick(tileMap);
+    replayValid = false;
+    ghost = null;
+    camera.follow(player.centerY);
+    lastAnnouncedFloor = camera.floorNumber;
+    ui.hideAll();
+    screen = 'playing';
+    input.blockUntilReleased('jump');
+    showBanner(`PRACTICE — FLOOR ${practiceFloor}`, getFloorMeta(practiceFloor).name, 2.6);
+  };
+
+  const exitPractice = (): void => {
+    if (!practiceMode) return;
+    practiceMode = false;
+    saveManager.setSlot(slotName());
+    sim.reset();
+    recorder = new InputRecorder();
+    replayValid = true;
+    runCheated = false;
+    runAssisted = false;
+    splits = [];
+    restoreSave();
+    camera.follow(player.centerY);
+    lastAnnouncedFloor = camera.floorNumber;
+    void setupGhost();
+  };
+
+  // --- DOM menus (title / pause / victory / floor select / how to play) ---
+  const NEW_FLOORS = new Set([11, 12, 13, 14]);
+  const FEATURE_NAMES: Readonly<Record<string, string>> = {
+    I: 'Ice', S: 'Snow', '/': 'Slopes', '\\': 'Slopes', D: 'Decoys', H: 'Secrets', B: 'Springs',
+    '=': 'One-way', C: 'Crumble', G: 'Gears', g: 'Gears', '<': 'Belts', '>': 'Belts', '^': 'Updraft', R: 'Relic',
+  };
+
+  const floorPreviews = (): FloorPreview[] => {
+    const rec = records.get(currentBoardKey());
+    const rows = tileMap.exportAscii();
+    const out: FloorPreview[] = [];
+    for (let f = tileMap.totalScreens; f >= 1; f--) {
+      const s = tileMap.totalScreens - f;
+      const slice = rows.slice(s * ROWS_PER_SCREEN, (s + 1) * ROWS_PER_SCREEN);
+      const features = new Set<string>();
+      for (const row of slice) for (const ch of row) if (FEATURE_NAMES[ch]) features.add(FEATURE_NAMES[ch]);
+      if (getFloorMeta(f).windMultiplier > 0) features.add('Wind');
+      const split = rec.bestSplits[f - 1];
+      out.push({
+        floor: f,
+        name: getFloorMeta(f).name,
+        rows: slice,
+        features: [...features],
+        best: split !== undefined && f > 1 ? `Best arrival ${formatTicks(split)}` : undefined,
+        isNew: towerSource === 'default' && NEW_FLOORS.has(f),
+      });
+    }
+    return out;
+  };
+
+  const runSummaryText = (): string => {
+    const relics = `${tileMap.relicCount}/${tileMap.relicTotal} relics`;
+    return `Floor ${camera.floorNumber} • ${formatTime(elapsedSeconds())} • ${relics}`;
+  };
+
+  const pauseInfo = () => ({
+    muted: sound.muted,
+    musicMuted: sound.musicMuted,
+    devTools: DEV_TOOLS_ENABLED,
+    floorText: `Floor ${camera.floorNumber}/${tileMap.totalScreens} • ${getFloorMeta(camera.floorNumber).name}`,
+    timeText: formatTime(elapsedSeconds()),
+    practice: practiceMode,
+  });
+
+  const goToTitle = (): void => {
+    if (screen === 'playing' || screen === 'paused') persistProgress();
+    if (practiceMode) exitPractice();
+    screen = 'title';
+    const life = records.lifetime();
+    ui.showTitle({
+      hasRun: sim.ticks > 0 && !sim.won,
+      runSummary: runSummaryText(),
+      presetLabel: `${PHYSICS_PRESETS[runPreset].label} physics`,
+      mirror: runMirror,
+      floors: tileMap.totalScreens,
+      lifetime: life.wins > 0 || life.jumps > 0 ? `Summits ${life.wins} • Jumps ${life.jumps} • Falls ${life.falls}` : 'Hold to charge. Release to leap. Reach the crown.',
+      devTools: DEV_TOOLS_ENABLED,
+      towerName: baseDef.name,
+    });
+  };
+
   const resumePlay = (): void => {
+    ui.hideAll();
     screen = 'playing';
     input.blockUntilReleased('jump');
   };
 
-  const executePauseAction = (action: PauseAction | null): void => {
-    if (!action) return;
-    sound.play('ui');
-    if (action === 'resume') {
-      resumePlay();
-    } else if (action === 'settings') {
-      settingsMenu.open();
-    } else if (action === 'leaderboard') {
-      openLeaderboard();
-    } else if (action === 'toggle_mute') {
-      sound.toggleMute();
-    } else if (action === 'toggle_music') {
-      sound.toggleMusic();
-    } else if (action === 'save') {
-      persistProgress();
-      pauseMenu.showFeedback('Progress Saved!');
-    } else if (action === 'reset') {
-      resetRun();
-    } else if (action === 'title') {
-      persistProgress();
-      screen = 'title';
-    } else if (action === 'multiplayer') {
-      openMpModal();
-    } else if (action === 'dev_panel') {
-      screen = 'playing';
-      devPanel.open();
-    }
-  };
-
   const openPause = (): void => {
-    pauseMenu.open();
     screen = 'paused';
+    ui.showPause(pauseInfo());
   };
 
   const startFromTitle = (): void => {
+    ui.hideAll();
     screen = 'playing';
     input.blockUntilReleased('jump');
     showBanner(`FLOOR ${camera.floorNumber}`, getFloorMeta(camera.floorNumber).name, 2.2);
   };
+
+  const ui = new GameUI({
+    onContinue: () => startFromTitle(),
+    onNewGame: () => {
+      ui.hideAll();
+      resetRun();
+    },
+    onPractice: (floor) => enterPractice(floor),
+    onFloorSelect: (backTo) => ui.showFloorSelect(floorPreviews(), backTo),
+    onSettings: () => settingsMenu.open(),
+    onLeaderboard: () => openLeaderboard(),
+    onMultiplayer: () => {
+      ui.hideAll();
+      openMpModal();
+    },
+    onEditor: () => {
+      window.location.search = '?edit';
+    },
+    onDevPanel: () => {
+      resumePlay();
+      devPanel.open();
+    },
+    onResume: () => resumePlay(),
+    onRestartRun: () => {
+      ui.hideAll();
+      if (practiceMode) enterPractice(practiceFloor);
+      else resetRun();
+    },
+    onQuitToTitle: () => goToTitle(),
+    onSave: () => {
+      persistProgress();
+      showBanner('PROGRESS SAVED', '', 1.4);
+    },
+    onToggleMute: () => {
+      sound.toggleMute();
+      ui.showPause(pauseInfo());
+    },
+    onToggleMusic: () => {
+      sound.toggleMusic();
+      ui.showPause(pauseInfo());
+    },
+    onVictoryAction: (id) => handleVictoryAction(id),
+    onUiSound: () => sound.play('ui'),
+  });
 
   const touchControls = new TouchControls(input, {
     onMenu: () => {
@@ -1047,9 +1173,9 @@ async function bootstrap(): Promise<void> {
     saveManager.clear();
     screen = 'victory';
     victoryLockUntil = performance.now() + 1200;
-    victoryStatus = '';
+    setVictoryStatus('');
     const relics = tileMap.relicCount;
-    if (!runCheated) {
+    if (!runCheated && !practiceMode) {
       records.addLifetime({ ticks: sim.ticks });
       victoryPb = runAssisted
         ? null
@@ -1072,15 +1198,43 @@ async function bootstrap(): Promise<void> {
       }
     }
     if (inRace) mp.reportFinish();
+    const pbText = practiceMode
+      ? 'Practice run — not recorded'
+      : victoryPb
+        ? victoryPb.improved
+          ? victoryPb.deltaTicks === null
+            ? 'First clear — new personal best!'
+            : `New personal best! (${formatDelta(victoryPb.deltaTicks)})`
+          : `PB ${formatDelta(victoryPb.deltaTicks ?? 0)}`
+        : runCheated
+          ? 'Dev/cheat run — not recorded'
+          : runAssisted
+            ? 'Assisted run'
+            : '';
+    ui.showVictory({
+      time: formatTicks(winTicks),
+      jumps: player.jumps,
+      falls: player.falls,
+      relics: `${tileMap.relicCount} / ${tileMap.relicTotal}`,
+      pbText,
+      pbGood: Boolean(victoryPb?.improved),
+      status: '',
+      note: records.hasAnyWin() && !runMirror && !practiceMode ? 'Mirror Tower (NG+) unlocked — enable it in Settings' : '',
+      practice: practiceMode,
+    });
+  };
+
+  const setVictoryStatus = (t: string): void => {
+    ui.setVictoryStatus(t);
   };
 
   const submitScore = async (): Promise<void> => {
     if (!runEligible() || winTicks === null) {
-      victoryStatus = runCheated
+      setVictoryStatus(practiceMode ? 'Practice runs are not submitted' : runCheated
         ? 'Cheats/dev tools were used — not eligible'
         : runAssisted
           ? 'Assisted run — not eligible for the global board'
-          : 'This run cannot be verified (resumed from an old save or shared wind)';
+          : 'This run cannot be verified (resumed from an old save or shared wind)');
       return;
     }
     let name = settings.playerName;
@@ -1089,7 +1243,7 @@ async function bootstrap(): Promise<void> {
       if (!name) return;
       updateSettings({ playerName: name });
     }
-    victoryStatus = 'Submitting… (the server re-plays your run)';
+    setVictoryStatus('Submitting… (the server re-plays your run)');
     const res = await submitRun({
       name,
       tower: baseDef,
@@ -1098,11 +1252,11 @@ async function bootstrap(): Promise<void> {
       inputs: recorder.encode(),
       ticks: winTicks,
     });
-    victoryStatus = res.ok ? `Verified! Global rank #${res.rank ?? '?'}` : `Not accepted: ${res.reason ?? 'offline'}`;
+    setVictoryStatus(res.ok ? `Verified! Global rank #${res.rank ?? '?'}` : `Not accepted: ${res.reason ?? 'offline'}`);
   };
 
   const shareCard = async (): Promise<void> => {
-    victoryStatus = await shareVictoryCard({
+    const cardStatus = await shareVictoryCard({
       time: formatTicks(winTicks ?? sim.ticks),
       jumps: player.jumps,
       falls: player.falls,
@@ -1112,12 +1266,17 @@ async function bootstrap(): Promise<void> {
       towerName: baseDef.name,
       pb: Boolean(victoryPb?.improved),
     });
+    setVictoryStatus(cardStatus);
   };
 
   const handleVictoryAction = (id: string): void => {
     if (performance.now() < victoryLockUntil) return;
     sound.play('ui');
-    if (id === 'again') resetRun();
+    if (id === 'again') {
+      ui.hideAll();
+      if (practiceMode) enterPractice(practiceFloor);
+      else resetRun();
+    } else if (id === 'title') goToTitle();
     else if (id === 'share') void shareCard();
     else if (id === 'submit') void submitScore();
     else if (id === 'board') openLeaderboard();
@@ -1157,20 +1316,7 @@ async function bootstrap(): Promise<void> {
 
   canvas.addEventListener('pointerdown', (e) => {
     const pt = clientToLogical(e.clientX, e.clientY);
-
-    if (screen === 'title') {
-      startFromTitle();
-      return;
-    }
-    if (screen === 'victory') {
-      const hit = victoryButtons.find((b) => rectsOverlap({ x: pt.x, y: pt.y, width: 1, height: 1 }, b.rect));
-      if (hit) handleVictoryAction(hit.id);
-      return;
-    }
-    if (screen === 'paused') {
-      executePauseAction(pauseMenu.handlePointer(pt.x, pt.y));
-      return;
-    }
+    if (ui.active) return;
     if (screen === 'playing' && devConfig.editor.tileEditMode && DEV_TOOLS_ENABLED) {
       e.preventDefault();
       isPainting = true;
@@ -1275,6 +1421,13 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
+    if (ui.active && !inField) {
+      if (ui.handleKey(code)) {
+        e?.preventDefault();
+        return;
+      }
+    }
+
     if (screen === 'playing' && devConfig.editor.tileEditMode && e && (e.ctrlKey || e.metaKey)) {
       if (code === 'KeyZ') {
         e.preventDefault();
@@ -1320,13 +1473,8 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    if (screen === 'paused') {
-      executePauseAction(pauseMenu.handleKeyDown(code));
-      return;
-    }
-
     if (screen === 'victory') {
-      if (code === 'KeyR' || code === 'Enter') handleVictoryAction('again');
+      if (code === 'KeyR') handleVictoryAction('again');
       else if (code === 'KeyS') handleVictoryAction('share');
       else if (code === 'KeyU') handleVictoryAction('submit');
       else if (code === 'KeyL') handleVictoryAction('board');
@@ -1337,7 +1485,7 @@ async function bootstrap(): Promise<void> {
       if (code === 'KeyP') openMpModal();
       else if (code === 'KeyO') settingsMenu.open();
       else if (code === 'KeyL') openLeaderboard();
-      else if (code === 'Enter') startFromTitle();
+      else if (code === 'KeyF') ui.showFloorSelect(floorPreviews(), 'title');
     }
   };
 
@@ -1445,7 +1593,7 @@ async function bootstrap(): Promise<void> {
     particles.update(dt);
 
     document.body.classList.toggle('screen-playing', screen === 'playing' && !anyModalOpen());
-    document.body.classList.toggle('screen-menu', screen === 'title' || screen === 'paused' || screen === 'victory');
+    document.body.classList.toggle('screen-menu', ui.active !== null);
     wakeLock.setActive(screen === 'playing' && !document.hidden);
 
     if (mp.isConnected) {
@@ -1469,8 +1617,6 @@ async function bootstrap(): Promise<void> {
     sound.updateMusic(dt, camera.floorNumber, screen === 'playing');
 
     if (screen === 'title') {
-      input.update();
-      if (input.wasJustPressed('jump')) startFromTitle();
       sound.setChargeTone(null);
       return;
     }
@@ -1523,6 +1669,11 @@ async function bootstrap(): Promise<void> {
         const delta = records.splitDelta(currentBoardKey(), camera.floorNumber, sim.ticks);
         if (delta !== null) sub = `${formatTicks(sim.ticks)}  (${formatDelta(delta)} vs PB)`;
       }
+      if (practiceMode && !practiceCleared && camera.floorNumber > practiceFloor) {
+        practiceCleared = true;
+        sound.play('secret');
+        sub = `Floor ${practiceFloor} cleared in ${formatTicks(sim.ticks)}!`;
+      }
       showBanner(`FLOOR ${camera.floorNumber}: ${meta.name.toUpperCase()}`, sub, 2.1);
     }
 
@@ -1541,19 +1692,6 @@ async function bootstrap(): Promise<void> {
     const minCss = 9.5;
     const auto = minCss / (8.5 * Math.max(0.2, crisp.displayScale()));
     return Math.max(1, Math.min(2, Math.max(settings.hudScale, auto)));
-  };
-
-  const drawButton = (b: UiButton, highlight: boolean): void => {
-    ctx.fillStyle = highlight ? 'rgba(39, 103, 73, 0.9)' : 'rgba(35, 44, 61, 0.92)';
-    ctx.beginPath();
-    ctx.roundRect(b.rect.x, b.rect.y, b.rect.width, b.rect.height, 6);
-    ctx.fill();
-    ctx.strokeStyle = highlight ? '#68d391' : '#4a5568';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.font = '700 10px "Inter", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    drawCrispText(ctx, b.label, b.rect.x + b.rect.width / 2, b.rect.y + b.rect.height / 2, '#f7fafc');
   };
 
   // --- Crisp HiDPI Render ---
@@ -1645,208 +1783,201 @@ async function bootstrap(): Promise<void> {
 
     ctx.restore();
 
-    if (screen === 'playing') {
-      const meta = getFloorMeta(camera.floorNumber);
-      const inWind = windSystem.isInWindZone(player.getBounds());
-      const windPhase = windSystem.getPhase();
-      const windHud = inWind
-        ? ` • WIND ${windPhase === 'right' ? '>>>' : windPhase === 'left' ? '<<<' : 'CALM'}`
-        : '';
-      const relicHud = tileMap.relicTotal > 0 ? ` • ◆${tileMap.relicCount}/${tileMap.relicTotal}` : '';
-      const flags = [
-        runPreset === 'classic' ? 'CLASSIC' : '',
-        runMirror ? 'MIRROR' : '',
-        runAssisted ? 'ASSIST' : '',
-        runCheated ? '⚠ DEV' : '',
-      ].filter(Boolean).join(' ');
-
-      const hs = hudScale();
-      ctx.save();
-      ctx.scale(hs, hs);
-      const hudText = `F${camera.floorNumber}/${tileMap.totalScreens} ${meta.name} • ${formatTime(elapsedSeconds())} • J:${player.jumps} F:${player.falls}${relicHud}${windHud}${flags ? ` • ${flags}` : ''}`;
-      ctx.font = '600 8.5px "JetBrains Mono", ui-monospace, monospace';
-      const maxW = GAME_CONFIG.VIRTUAL_WIDTH / hs - 16;
-      const hudW = Math.min(maxW, ctx.measureText(hudText).width + 14);
-
-      ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
-      ctx.beginPath();
-      ctx.roundRect(8, 7, hudW, 18, 5);
-      ctx.fill();
-
-      ctx.textBaseline = 'middle';
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(8, 7, hudW, 18);
-      ctx.clip();
-      drawCrispText(ctx, hudText, 15, 16, '#edf2f7');
-      ctx.restore();
-
-      if (devConfig.cheats.showCoords || devConfig.editor.tileEditMode) {
-        const badgeText = devConfig.editor.tileEditMode
-          ? `EDIT [Brush: ${devConfig.editor.brush}${devConfig.editor.rectMode ? ' RECT' : ''}] — Drag paint • Right-click erase • Alt-click pick • Ctrl+Z undo`
-          : `XY:(${Math.round(player.x)}, ${Math.round(player.y)}) V:(${Math.round(player.vx)}, ${Math.round(player.vy)}) ${player.state.toUpperCase()} [${player.currentSurface}]`;
-
-        ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
-        ctx.beginPath();
-        ctx.roundRect(8, 28, Math.min(maxW, 400), 15, 4);
-        ctx.fill();
-        ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
-        drawCrispText(ctx, badgeText, 14, 35.5, '#f6d55c');
-      }
-      ctx.restore();
-
-      ctx.save();
-      // Floor / Secret discovery fade banner
-      if (bannerTimer > 0) {
-        const a = Math.min(1, bannerTimer / 0.5);
-        ctx.globalAlpha = a;
-        const cx = GAME_CONFIG.VIRTUAL_WIDTH / 2;
-        ctx.fillStyle = 'rgba(9, 13, 22, 0.78)';
-        ctx.beginPath();
-        ctx.roundRect(cx - 150, 48, 300, bannerSubtext ? 34 : 22, 6);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(246, 213, 92, 0.55)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.font = '700 10.5px "Inter", system-ui, sans-serif';
-        drawCrispText(ctx, bannerText, cx, 59, '#f6d55c');
-        if (bannerSubtext) {
-          ctx.font = '500 8.5px "Inter", system-ui, sans-serif';
-          drawCrispText(ctx, bannerSubtext, cx, 73, '#cbd5e0');
-        }
-        ctx.textAlign = 'left';
-      }
-
-      // Race countdown
-      if (inRace && mp.raceState === 'countdown') {
-        const left = Math.max(0, -mp.raceElapsedMs() / 1000);
-        ctx.globalAlpha = 1;
-        ctx.textAlign = 'center';
-        ctx.font = '800 40px "Inter", system-ui, sans-serif';
-        drawCrispText(ctx, left > 0.05 ? String(Math.ceil(left)) : 'GO!', GAME_CONFIG.VIRTUAL_WIDTH / 2, 170, '#f6d55c');
-      }
-
-      ctx.restore();
+    // HUD stays visible while playing and dims under menus
+    const hudAlpha = screen === 'playing' ? 1 : 0.35;
+    if (screen === 'title') {
       mp.renderLeaderboard(ctx, camera.floorNumber, false, null);
       return;
     }
 
-    if (screen === 'paused') {
-      pauseMenu.render(ctx, sound.muted, sound.musicMuted);
+    const W = GAME_CONFIG.VIRTUAL_WIDTH;
+    const meta = getFloorMeta(camera.floorNumber);
+    const hs = hudScale();
+    ctx.save();
+    ctx.globalAlpha = hudAlpha;
+    ctx.scale(hs, hs);
+    const vw = W / hs;
+
+    // --- Floor badge + name (top-left) ---
+    const badgeR = 13;
+    const bx = 8 + badgeR;
+    const by = 8 + badgeR;
+    const badgeGrad = ctx.createLinearGradient(bx - badgeR, by - badgeR, bx + badgeR, by + badgeR);
+    badgeGrad.addColorStop(0, '#fefcbf');
+    badgeGrad.addColorStop(0.5, '#ecc94b');
+    badgeGrad.addColorStop(1, '#b7791f');
+    ctx.fillStyle = 'rgba(8, 11, 20, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(8, 8, 170, badgeR * 2, badgeR);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(246, 213, 92, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = badgeGrad;
+    ctx.beginPath();
+    ctx.arc(bx, by, badgeR - 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 11px "Inter", system-ui, sans-serif';
+    ctx.fillStyle = '#2d1b05';
+    ctx.fillText(String(camera.floorNumber), bx, by + 0.5);
+    ctx.textAlign = 'left';
+    ctx.font = '700 9px "Inter", system-ui, sans-serif';
+    const nameText = meta.name.length > 22 ? `${meta.name.slice(0, 21)}…` : meta.name;
+    drawCrispText(ctx, nameText, bx + badgeR + 5, by - 4.5, '#f7fafc');
+    ctx.font = '600 7px "Inter", system-ui, sans-serif';
+    const sub = practiceMode
+      ? `PRACTICE • FLOOR ${practiceFloor}`
+      : `FLOOR ${camera.floorNumber} OF ${tileMap.totalScreens}`;
+    drawCrispText(ctx, sub, bx + badgeR + 5, by + 6, practiceMode ? '#90cdf4' : '#f6d55c');
+
+    // --- Timer (top-center) ---
+    const cx = vw / 2;
+    ctx.fillStyle = 'rgba(8, 11, 20, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(cx - 38, 8, 76, 20, 10);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.font = '700 11px "JetBrains Mono", ui-monospace, monospace';
+    drawCrispText(ctx, formatTime(elapsedSeconds()), cx, 18.5, '#f7fafc');
+
+    // --- Stat chips under the timer ---
+    const chips: { text: string; color: string }[] = [
+      { text: `▲ ${player.jumps}`, color: '#9ae6b4' },
+      { text: `✖ ${player.falls}`, color: '#feb2b2' },
+    ];
+    if (tileMap.relicTotal > 0) chips.push({ text: `◆ ${tileMap.relicCount}/${tileMap.relicTotal}`, color: '#d6bcfa' });
+    if (windSystem.isInWindZone(player.getBounds())) {
+      const ph = windSystem.getPhase();
+      chips.push({ text: ph === 'right' ? 'WIND »' : ph === 'left' ? '« WIND' : 'CALM', color: ph === 'calm' ? '#a0aec0' : '#90cdf4' });
+    }
+    if (runPreset === 'classic') chips.push({ text: 'CLASSIC', color: '#fbd38d' });
+    if (runMirror) chips.push({ text: 'MIRROR', color: '#81e6d9' });
+    if (runAssisted) chips.push({ text: 'ASSIST', color: '#fbd38d' });
+    if (runCheated) chips.push({ text: '⚠ DEV', color: '#fc8181' });
+    ctx.font = '700 7.5px "Inter", system-ui, sans-serif';
+    const widths = chips.map((c) => ctx.measureText(c.text).width + 10);
+    const totalW = widths.reduce((a, b) => a + b, 0) + (chips.length - 1) * 4;
+    let chipX = cx - totalW / 2;
+    chips.forEach((c, i) => {
+      ctx.fillStyle = 'rgba(8, 11, 20, 0.72)';
+      ctx.beginPath();
+      ctx.roundRect(chipX, 31, widths[i], 13, 6.5);
+      ctx.fill();
+      ctx.fillStyle = c.color;
+      ctx.fillText(c.text, chipX + widths[i] / 2, 38);
+      chipX += widths[i] + 4;
+    });
+
+    // --- Tower progress rail (right edge) ---
+    const total = tileMap.totalScreens;
+    const railX = vw - 14;
+    const railTop = 60;
+    const railBottom = GAME_CONFIG.VIRTUAL_HEIGHT / hs - 20;
+    const seg = (railBottom - railTop) / total;
+    ctx.fillStyle = 'rgba(8, 11, 20, 0.6)';
+    ctx.beginPath();
+    ctx.roundRect(railX - 5, railTop - 6, 10, railBottom - railTop + 12, 5);
+    ctx.fill();
+    for (let f = 1; f <= total; f++) {
+      const y = railBottom - f * seg;
+      const reached = f <= camera.floorNumber;
+      ctx.fillStyle = f === camera.floorNumber ? '#f6d55c' : reached ? 'rgba(246, 213, 92, 0.45)' : 'rgba(148, 163, 184, 0.25)';
+      ctx.fillRect(railX - 2, y + 1, 4, Math.max(1, seg - 2));
+    }
+    // crown at the top of the rail
+    ctx.fillStyle = '#ecc94b';
+    ctx.beginPath();
+    ctx.moveTo(railX - 5, railTop - 10);
+    ctx.lineTo(railX - 5, railTop - 16);
+    ctx.lineTo(railX - 2.5, railTop - 13);
+    ctx.lineTo(railX, railTop - 18);
+    ctx.lineTo(railX + 2.5, railTop - 13);
+    ctx.lineTo(railX + 5, railTop - 16);
+    ctx.lineTo(railX + 5, railTop - 10);
+    ctx.closePath();
+    ctx.fill();
+    // player marker (continuous height)
+    const worldH = tileMap.rows * GAME_CONFIG.TILE_SIZE;
+    const progress = 1 - player.centerY / worldH;
+    const markerY = railBottom - progress * (railBottom - railTop);
+    ctx.fillStyle = '#68d391';
+    ctx.beginPath();
+    ctx.moveTo(railX - 9, markerY - 3.5);
+    ctx.lineTo(railX - 4, markerY);
+    ctx.lineTo(railX - 9, markerY + 3.5);
+    ctx.closePath();
+    ctx.fill();
+
+    if (devConfig.cheats.showCoords || devConfig.editor.tileEditMode) {
+      const badgeText = devConfig.editor.tileEditMode
+        ? `EDIT [Brush: ${devConfig.editor.brush}${devConfig.editor.rectMode ? ' RECT' : ''}] — Drag paint • Right-click erase • Alt-click pick • Ctrl+Z undo`
+        : `XY:(${Math.round(player.x)}, ${Math.round(player.y)}) V:(${Math.round(player.vx)}, ${Math.round(player.vy)}) ${player.state.toUpperCase()} [${player.currentSurface}]`;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
+      ctx.beginPath();
+      ctx.roundRect(8, 48, Math.min(vw - 30, 400), 15, 4);
+      ctx.fill();
+      ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
+      drawCrispText(ctx, badgeText, 14, 55.5, '#f6d55c');
+    }
+    ctx.restore();
+
+    if (screen !== 'playing') {
+      mp.renderLeaderboard(ctx, camera.floorNumber, screen === 'victory', winTicks === null ? null : winTicks / GAME_CONFIG.FIXED_FPS);
       return;
     }
 
-    if (screen === 'title' || screen === 'victory') {
-      ctx.save();
-      ctx.fillStyle = 'rgba(9, 12, 20, 0.78)';
-      ctx.fillRect(0, 0, GAME_CONFIG.VIRTUAL_WIDTH, GAME_CONFIG.VIRTUAL_HEIGHT);
+    ctx.save();
+    // Floor / Secret discovery banner
+    if (bannerTimer > 0) {
+      const a = Math.min(1, bannerTimer / 0.5);
+      const slide = Math.min(1, (2.6 - bannerTimer) * 6);
+      ctx.globalAlpha = a;
+      const bcx = GAME_CONFIG.VIRTUAL_WIDTH / 2;
+      const top = 58 - (1 - Math.max(0, slide)) * 8;
+      const h = bannerSubtext ? 38 : 24;
+      const grad = ctx.createLinearGradient(bcx - 160, 0, bcx + 160, 0);
+      grad.addColorStop(0, 'rgba(9, 13, 22, 0)');
+      grad.addColorStop(0.15, 'rgba(9, 13, 22, 0.88)');
+      grad.addColorStop(0.85, 'rgba(9, 13, 22, 0.88)');
+      grad.addColorStop(1, 'rgba(9, 13, 22, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(bcx - 160, top, 320, h);
+      ctx.fillStyle = 'rgba(246, 213, 92, 0.7)';
+      ctx.fillRect(bcx - 110, top, 220, 1);
+      ctx.fillRect(bcx - 110, top + h - 1, 220, 1);
+
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const cx = GAME_CONFIG.VIRTUAL_WIDTH / 2;
-
-      if (screen === 'title') {
-        ctx.font = '800 30px "Inter", system-ui, sans-serif';
-        drawCrispText(ctx, 'CROWN CLIMB', cx, 92, '#f6d55c');
-
-        ctx.font = '600 10.5px "Inter", system-ui, sans-serif';
-        drawCrispText(
-          ctx,
-          `${tileMap.totalScreens} FLOORS  •  SPRINGS  •  GEARS  •  RELICS  •  STORM SUMMIT`,
-          cx,
-          120,
-          '#90cdf4'
-        );
-        ctx.font = '600 9.5px "Inter", system-ui, sans-serif';
-        drawCrispText(
-          ctx,
-          `${PHYSICS_PRESETS[runPreset].label} physics${runMirror ? ' • Mirror Tower (NG+)' : ''}${towerSource !== 'default' ? ` • ${baseDef.name}` : ''}`,
-          cx,
-          138,
-          '#d6bcfa'
-        );
-
-        ctx.font = '500 11px "Inter", system-ui, sans-serif';
-        drawCrispText(
-          ctx,
-          'A / D or Arrows: Move   •   SPACE: Hold to Charge Jump   •   Gamepad OK',
-          cx,
-          170,
-          '#e2e8f0'
-        );
-        drawCrispText(
-          ctx,
-          `ESC: Menu  •  O: Settings  •  L: Leaderboard  •  P: Multiplayer${DEV_TOOLS_ENABLED ? '  •  ` / F2: Dev' : ''}`,
-          cx,
-          190,
-          '#94a3b8'
-        );
-
-        const life = records.lifetime();
-        if (life.wins > 0 || life.ticks > 0) {
-          ctx.font = '500 9px "JetBrains Mono", monospace';
-          drawCrispText(ctx, `Summits: ${life.wins}  •  Lifetime jumps: ${life.jumps}  •  Falls: ${life.falls}`, cx, 212, '#a0aec0');
-        }
-
-        ctx.font = '700 13px "Inter", system-ui, sans-serif';
-        const hasRun = sim.ticks > 0;
-        const cta = hasRun ? 'PRESS SPACE OR TAP TO CONTINUE' : 'PRESS SPACE OR TAP TO START';
-        drawCrispText(ctx, cta, cx, 246, '#68d391');
-      } else {
-        ctx.font = '800 28px "Inter", system-ui, sans-serif';
-        drawCrispText(ctx, 'SUMMIT REACHED!', cx, 54, '#f6d55c');
-
-        const ticks = winTicks ?? sim.ticks;
-        ctx.font = '600 12px "JetBrains Mono", monospace';
-        drawCrispText(ctx, `TIME:  ${formatTicks(ticks)}`, cx, 92, '#edf2f7');
-        drawCrispText(ctx, `JUMPS: ${player.jumps}   FALLS: ${player.falls}`, cx, 112, '#edf2f7');
-        drawCrispText(ctx, `RELICS: ${tileMap.relicCount} / ${tileMap.relicTotal}`, cx, 132, '#d6bcfa');
-        if (victoryPb) {
-          const txt = victoryPb.improved
-            ? victoryPb.deltaTicks === null
-              ? 'FIRST CLEAR — NEW PERSONAL BEST!'
-              : `NEW PERSONAL BEST! (${formatDelta(victoryPb.deltaTicks)})`
-            : `PB ${formatDelta(victoryPb.deltaTicks ?? 0)}`;
-          drawCrispText(ctx, txt, cx, 152, victoryPb.improved ? '#68d391' : '#feb2b2');
-        } else if (runCheated || runAssisted) {
-          drawCrispText(ctx, runCheated ? 'DEV/CHEAT RUN — not recorded' : 'ASSISTED RUN', cx, 152, '#fbd38d');
-        }
-
-        const bw = 104;
-        const gap = 8;
-        const total = bw * 4 + gap * 3;
-        const x0 = cx - total / 2;
-        victoryButtons = [
-          { id: 'again', label: 'Play Again (R)', rect: { x: x0, y: 186, width: bw, height: 28 } },
-          { id: 'share', label: 'Share Card (S)', rect: { x: x0 + (bw + gap), y: 186, width: bw, height: 28 } },
-          { id: 'submit', label: 'Submit (U)', rect: { x: x0 + (bw + gap) * 2, y: 186, width: bw, height: 28 } },
-          { id: 'board', label: 'Leaderboard (L)', rect: { x: x0 + (bw + gap) * 3, y: 186, width: bw, height: 28 } },
-        ];
-        const locked = performance.now() < victoryLockUntil;
-        ctx.globalAlpha = locked ? 0.5 : 1;
-        victoryButtons.forEach((b, i) => drawButton(b, i === 0));
-        ctx.globalAlpha = 1;
-
-        if (victoryStatus) {
-          ctx.font = '600 10px "Inter", system-ui, sans-serif';
-          drawCrispText(ctx, victoryStatus, cx, 236, '#f6e05e');
-        }
-        if (!records.hasAnyWin() || runMirror) {
-          // nothing
-        } else {
-          ctx.font = '500 9px "Inter", system-ui, sans-serif';
-          drawCrispText(ctx, 'Mirror Tower (NG+) unlocked — enable it in Settings', cx, 262, '#90cdf4');
-        }
+      ctx.font = '800 11px "Inter", system-ui, sans-serif';
+      drawCrispText(ctx, bannerText, bcx, top + 12, '#f6d55c');
+      if (bannerSubtext) {
+        ctx.font = '500 8.5px "Inter", system-ui, sans-serif';
+        drawCrispText(ctx, bannerSubtext, bcx, top + 27, '#cbd5e0');
       }
-      ctx.restore();
-      mp.renderLeaderboard(ctx, camera.floorNumber, screen === 'victory', winTicks === null ? null : winTicks / GAME_CONFIG.FIXED_FPS);
+      ctx.textAlign = 'left';
     }
+
+    // Race countdown
+    if (inRace && mp.raceState === 'countdown') {
+      const left = Math.max(0, -mp.raceElapsedMs() / 1000);
+      ctx.globalAlpha = 1;
+      ctx.textAlign = 'center';
+      ctx.font = '800 40px "Inter", system-ui, sans-serif';
+      drawCrispText(ctx, left > 0.05 ? String(Math.ceil(left)) : 'GO!', GAME_CONFIG.VIRTUAL_WIDTH / 2, 170, '#f6d55c');
+    }
+
+    ctx.restore();
+    mp.renderLeaderboard(ctx, camera.floorNumber, false, null);
   };
 
   const loop = new GameLoop(update, render);
   loop.start();
+  if (screen === 'title') goToTitle();
 
   // Keep total screens in sync for helper modules that read ROWS_PER_SCREEN
   void ROWS_PER_SCREEN;

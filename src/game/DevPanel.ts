@@ -68,7 +68,6 @@ const BRUSHES: readonly { id: EditorBrush; label: string }[] = [
   { id: '\\', label: 'Slope (\\)' },
   { id: 'D', label: 'Decoy (D)' },
   { id: 'H', label: 'Hidden (H)' },
-  { id: 'W', label: 'Warp (W)' },
   { id: 'B', label: 'Spring (B)' },
   { id: '=', label: 'One-way (=)' },
   { id: 'C', label: 'Crumble (C)' },
@@ -277,7 +276,7 @@ export class DevPanel {
         <div class="dev-section-title">Secret Hints & Shortcuts</div>
         <p style="color:#94a3b8;font-size:11px;line-height:1.5">
           • Press <b>\`</b> or <b>F2</b> for Dev Config<br/>
-          • Secret Warps: Hidden walls on <b>Floor 2</b> (right) &amp; <b>Floor 6</b> (left)<br/>
+          • Secret alcoves: hidden walls on <b>Floor 2</b> (right) &amp; <b>Floor 6</b> (left) hide relics<br/>
           • Hidden Relic Pocket: Upper-right wall on <b>Floor 9</b><br/>• Level maker: open the game with <code>?edit</code><br/>
           • Console API: <code>window.__CROWN_DEV__</code>
         </p>

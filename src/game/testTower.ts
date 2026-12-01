@@ -43,29 +43,14 @@ export const SUMMIT_GOAL: Readonly<Rect> = {
   height: 20,
 };
 
-/** Secret passages tucked behind hidden illusory walls ('H') */
-export const SECRET_WARPS: readonly SecretWarpDef[] = [
-  {
-    sourceFloor: 2,
-    targetFloor: 5,
-    destCol: 2,
-    destFloorRow: 16,
-    label: 'SECRET PASSAGE → FLOOR 5: CLOCKWORK SPIRE',
-  },
-  {
-    sourceFloor: 6,
-    targetFloor: 8,
-    destCol: 2,
-    destFloorRow: 19,
-    label: 'FROST SHORTCUT → FLOOR 8: GLACIAL GALE',
-  },
-];
+/** Secret warp portals were removed; the hidden alcoves now hold relics instead. Kept for custom towers. */
+export const SECRET_WARPS: readonly SecretWarpDef[] = [];
 
 /**
  * 14-Screen Vertical Tower (308 rows x 30 cols, 22 rows per screen)
  * '.' = Air         | '#' = Solid Stone | '/' = Slope Right | '\' = Slope Left
  * 'I' = Ice         | 'S' = Snow        | 'D' = Decoy Fake  | 'H' = Hidden Wall
- * 'W' = Secret Warp | 'B' = Spring Moss | '=' = One-way     | 'C' = Crumble Ledge
+ * 'W' = (legacy portal, now empty) | 'B' = Spring Moss | '=' = One-way     | 'C' = Crumble Ledge
  * 'G'/'g' = Gear blocks (alternate)     | '<' '>' = Conveyor belts
  * '^' = Updraft     | 'R' = Relic
  */
@@ -269,7 +254,7 @@ export const TEST_TOWER_ASCII: readonly string[] = [
   '#............................#',
   '#....H.......................#',
   '#....H.......................#',
-  '#.W..H.......................#',
+  '#.R..H.......................#',
   '######IIIIII.................#',
   '#............................#',
   '#............................#',
@@ -371,7 +356,7 @@ export const TEST_TOWER_ASCII: readonly string[] = [
   '#............................#',
   '#.......................H....#',
   '#................######.H....#',
-  '#.......................H..W.#',
+  '#.......................H..R.#',
   '#.......................######',
   '#......R.....................#',
   '#....#######.................#',
