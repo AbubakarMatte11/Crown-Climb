@@ -5,7 +5,7 @@ import { Platform } from './Platform';
 export interface TouchUiCallbacks {
   onMenu: () => void;
   onMultiplayer: () => void;
-  onDevPanel: () => void;
+  onDevPanel?: () => void;
   onEmote?: () => void;
 }
 
@@ -233,7 +233,7 @@ export class TouchControls {
       window.setTimeout(() => btn.classList.remove('is-active'), 140);
       if (uiAction === 'menu') this.callbacks.onMenu();
       else if (uiAction === 'mp') this.callbacks.onMultiplayer();
-      else if (uiAction === 'dev') this.callbacks.onDevPanel();
+      else if (uiAction === 'dev') this.callbacks.onDevPanel?.();
       else if (uiAction === 'emote') this.callbacks.onEmote?.();
       return;
     }

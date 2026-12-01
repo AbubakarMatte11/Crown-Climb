@@ -1,14 +1,11 @@
 import { GAME_CONFIG, PLAYER_PHYSICS } from '../config/constants';
-import { devConfig, saveDevConfig } from '../config/devConfig';
 
-export type CheatTrigger =
-  | 'teleport'
-  | 'toggle_coords'
-  | 'open_dev'
-  | 'toggle_fly'
-  | 'toggle_god'
-  | null;
+export type CheatTrigger = 'teleport' | null;
 
+/**
+ * The only cheat: type "goto" while playing to open the coordinate teleport.
+ * Teleported runs are marked unranked.
+ */
 export class CheatManager {
   private buffer = '';
 
@@ -21,33 +18,6 @@ export class CheatManager {
       this.buffer = '';
       return 'teleport';
     }
-
-    if (this.buffer.endsWith('coords')) {
-      this.buffer = '';
-      devConfig.cheats.showCoords = !devConfig.cheats.showCoords;
-      saveDevConfig();
-      return 'toggle_coords';
-    }
-
-    if (this.buffer.endsWith('devcfg') || this.buffer.endsWith('devmode')) {
-      this.buffer = '';
-      return 'open_dev';
-    }
-
-    if (this.buffer.endsWith('flymode')) {
-      this.buffer = '';
-      devConfig.cheats.noclipFly = !devConfig.cheats.noclipFly;
-      saveDevConfig();
-      return 'toggle_fly';
-    }
-
-    if (this.buffer.endsWith('godmode')) {
-      this.buffer = '';
-      devConfig.cheats.godModeNoSplat = !devConfig.cheats.godModeNoSplat;
-      saveDevConfig();
-      return 'toggle_god';
-    }
-
     return null;
   }
 
@@ -64,10 +34,6 @@ export class CheatManager {
       GAME_CONFIG.VIRTUAL_WIDTH - GAME_CONFIG.TILE_SIZE - PLAYER_PHYSICS.WIDTH;
     const minY = GAME_CONFIG.TILE_SIZE;
     const maxY = worldHeight - GAME_CONFIG.TILE_SIZE - PLAYER_PHYSICS.HEIGHT;
-
-    if (trimmed === 'summit' || trimmed === 'top') {
-      return { x: 232, y: 74 };
-    }
 
     const floorMatch = trimmed.match(/^(?:f|floor)\s*(\d+)$/);
     if (floorMatch) {

@@ -47,6 +47,14 @@ export class GameSim {
     const s = this.spawnPoint();
     this.player = new Player(s.x, s.y, sheet);
     this.wind = new WindSystem(this.buildWindZones());
+    this.applyThemes();
+  }
+
+  /** Applies per-floor tile skins from the tower metadata */
+  private applyThemes(): void {
+    const total = this.tileMap.totalScreens;
+    this.tileMap.floorThemes = Array.from({ length: total }, (_, s) => this.def.floors[total - s - 1]?.theme);
+    this.tileMap.invalidateCache();
   }
 
   /** Mirror/NG+ modifiers */
@@ -60,6 +68,7 @@ export class GameSim {
     this.def = def;
     this.tileMap.loadFromAscii(def.rows);
     this.wind.setZones(this.buildWindZones());
+    this.applyThemes();
   }
 
   /** Re-reads zones after the editor changed floors/wind */
@@ -69,7 +78,7 @@ export class GameSim {
 
   public spawnPoint(): { x: number; y: number } {
     return {
-      x: 232,
+      x: this.def.spawnX ?? 232,
       y: this.tileMap.rows * GAME_CONFIG.TILE_SIZE - GAME_CONFIG.TILE_SIZE - PLAYER_PHYSICS.HEIGHT,
     };
   }

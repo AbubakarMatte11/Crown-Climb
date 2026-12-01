@@ -1,19 +1,15 @@
 import './ui.css';
 
-export interface FloorPreview { floor: number; name: string; rows: string[] /* 22 strings of 30 chars, top row first */; features: string[]; best?: string; isNew?: boolean }
-export interface TitleState { hasRun: boolean; runSummary: string; presetLabel: string; mirror: boolean; floors: number; lifetime: string; devTools: boolean; towerName: string }
-export interface PauseInfo { muted: boolean; musicMuted: boolean; devTools: boolean; floorText: string; timeText: string; practice: boolean }
-export interface VictoryInfo { time: string; jumps: number; falls: number; relics: string; pbText: string; pbGood: boolean; status: string; note: string; practice: boolean }
-export type UiScreen = 'title' | 'pause' | 'victory' | 'floors' | 'howto';
+export interface TitleState { hasRun: boolean; runSummary: string; presetLabel: string; mirror: boolean; floors: number; lifetime: string; towerName: string }
+export interface PauseInfo { muted: boolean; musicMuted: boolean; floorText: string; timeText: string }
+export interface VictoryInfo { time: string; jumps: number; falls: number; pbText: string; pbGood: boolean; status: string; note: string }
+export type UiScreen = 'title' | 'pause' | 'victory' | 'howto';
 export interface GameUICallbacks {
-  onContinue(): void; onNewGame(): void; onPractice(floor: number): void;
-  onSettings(): void; onLeaderboard(): void; onMultiplayer(): void; onEditor(): void; onDevPanel(): void;
+  onContinue(): void; onNewGame(): void;
+  onSettings(): void; onLeaderboard(): void; onMultiplayer(): void;
   onResume(): void; onRestartRun(): void; onQuitToTitle(): void; onSave(): void; onToggleMute(): void; onToggleMusic(): void;
   onVictoryAction(id: 'again' | 'share' | 'submit' | 'board' | 'title'): void;
   onUiSound?(): void;
-  /** Optional: called when Floor Select is pressed; main should respond with showFloorSelect(floors, backTo).
-   *  If omitted, the floors last passed to setFloors()/showFloorSelect() are shown. */
-  onFloorSelect?(backTo: 'title' | 'pause'): void;
 }
 
 type Child = Node | string | null | undefined | false;
@@ -47,7 +43,7 @@ const CROWN_SVG = `<svg viewBox="0 0 64 48" xmlns="http://www.w3.org/2000/svg">
   <circle cx="4" cy="11" r="3" fill="#f6d55c"/><circle cx="32" cy="4" r="3.2" fill="#f6d55c"/><circle cx="60" cy="11" r="3" fill="#f6d55c"/>
 </svg>`;
 
-// ---------- tile rendering (shared by floor previews + legend) ----------
+// ---------- tile swatches (How to Play legend) ----------
 function drawTile(ctx: CanvasRenderingContext2D, ch: string, x: number, y: number, s: number): void {
   ctx.save();
   switch (ch) {
@@ -66,36 +62,9 @@ function drawTile(ctx: CanvasRenderingContext2D, ch: string, x: number, y: numbe
       ctx.fillStyle = '#64748b'; ctx.beginPath();
       ctx.moveTo(x, y + s); ctx.lineTo(x + s, y); ctx.lineTo(x + s, y + s); ctx.closePath(); ctx.fill();
       break;
-    case '\\':
-      ctx.fillStyle = '#64748b'; ctx.beginPath();
-      ctx.moveTo(x, y); ctx.lineTo(x + s, y + s); ctx.lineTo(x, y + s); ctx.closePath(); ctx.fill();
-      break;
-    case 'D':
-      ctx.fillStyle = 'rgba(113,128,150,0.55)'; ctx.fillRect(x, y, s, s);
-      ctx.strokeStyle = '#a0aec0'; ctx.lineWidth = Math.max(1, s * 0.12);
-      ctx.setLineDash([Math.max(1, s * 0.25), Math.max(1, s * 0.2)]);
-      ctx.strokeRect(x + 0.5, y + 0.5, s - 1, s - 1);
-      break;
-    case 'H':
-      ctx.globalAlpha = 0.45; ctx.fillStyle = '#4a5568'; ctx.fillRect(x, y, s, s);
-      break;
     case 'B':
       ctx.fillStyle = '#48bb78'; ctx.fillRect(x, y, s, s);
       ctx.fillStyle = '#9ae6b4'; ctx.fillRect(x, y, s, Math.max(1, s * 0.25));
-      break;
-    case '=':
-      ctx.fillStyle = '#d69e2e'; ctx.fillRect(x, y, s, Math.max(1, s * 0.3));
-      break;
-    case 'C':
-      ctx.fillStyle = '#c4a06a'; ctx.fillRect(x, y, s, s);
-      ctx.strokeStyle = 'rgba(60,40,10,0.7)'; ctx.lineWidth = Math.max(1, s * 0.1);
-      ctx.beginPath(); ctx.moveTo(x + s * 0.2, y); ctx.lineTo(x + s * 0.5, y + s * 0.5); ctx.lineTo(x + s * 0.35, y + s); ctx.stroke();
-      break;
-    case 'G':
-    case 'g':
-      ctx.fillStyle = ch === 'G' ? '#d69e2e' : '#c05621'; ctx.fillRect(x, y, s, s);
-      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath();
-      ctx.arc(x + s / 2, y + s / 2, s * 0.2, 0, Math.PI * 2); ctx.fill();
       break;
     case '<':
     case '>': {
@@ -107,40 +76,16 @@ function drawTile(ctx: CanvasRenderingContext2D, ch: string, x: number, y: numbe
       ctx.stroke();
       break;
     }
-    case '^':
-      ctx.fillStyle = 'rgba(144,205,244,0.28)'; ctx.fillRect(x, y, s, s);
-      ctx.strokeStyle = 'rgba(190,227,248,0.6)'; ctx.lineWidth = Math.max(1, s * 0.1);
-      ctx.beginPath(); ctx.moveTo(x + s * 0.3, y + s * 0.6); ctx.lineTo(x + s * 0.5, y + s * 0.35); ctx.lineTo(x + s * 0.7, y + s * 0.6); ctx.stroke();
-      break;
-    case 'R':
-      ctx.fillStyle = '#b794f4'; ctx.shadowColor = '#b794f4'; ctx.shadowBlur = s * 0.6;
-      ctx.beginPath();
-      ctx.moveTo(x + s / 2, y + s * 0.1); ctx.lineTo(x + s * 0.85, y + s / 2); ctx.lineTo(x + s / 2, y + s * 0.9); ctx.lineTo(x + s * 0.15, y + s / 2);
-      ctx.closePath(); ctx.fill();
+    case '~': // wind
+      ctx.strokeStyle = 'rgba(190,227,248,0.85)'; ctx.lineWidth = Math.max(1, s * 0.1); ctx.lineCap = 'round';
+      for (const [oy, len] of [[0.3, 0.7], [0.55, 0.5], [0.78, 0.62]] as const) {
+        ctx.beginPath(); ctx.moveTo(x + s * 0.12, y + s * oy); ctx.lineTo(x + s * (0.12 + len), y + s * oy); ctx.stroke();
+      }
       break;
     default:
       break;
   }
   ctx.restore();
-}
-
-const COLS = 30, ROWS = 22;
-
-function drawPreview(canvas: HTMLCanvasElement, rows: string[]): void {
-  const s = 6;
-  canvas.width = COLS * s; canvas.height = ROWS * s;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  g.addColorStop(0, '#1e2a4a'); g.addColorStop(0.6, '#121a30'); g.addColorStop(1, '#0b0f1a');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  for (let r = 0; r < ROWS; r++) {
-    const line = rows[r] ?? '';
-    for (let c = 0; c < COLS; c++) {
-      const ch = line[c];
-      if (ch && ch !== '.' && ch !== ' ') drawTile(ctx, ch, c * s, r * s, s);
-    }
-  }
 }
 
 function swatch(ch: string): HTMLCanvasElement {
@@ -177,7 +122,6 @@ export class GameUI {
   private lastTitle: TitleState | null = null;
   private lastPause: PauseInfo | null = null;
   private lastVictory: VictoryInfo | null = null;
-  private lastFloors: FloorPreview[] = [];
   private backTo: 'title' | 'pause' = 'title';
   private statusEl: HTMLElement | null = null;
   private lastActivate = 0;
@@ -195,15 +139,13 @@ export class GameUI {
   get active(): UiScreen | null { return this.screen; }
 
   // ---------- core ----------
-  private btn(label: string, fn: () => void, opts: { cls?: string; icon?: string; sub?: string; hint?: string; id?: string } = {}): HTMLButtonElement {
+  private btn(label: string, fn: () => void, opts: { cls?: string; icon?: string; sub?: string; id?: string } = {}): HTMLButtonElement {
     const b = h('button', 'gu-btn' + (opts.cls ? ' ' + opts.cls : ''));
     b.type = 'button';
     if (opts.id) b.dataset.gid = opts.id;
     if (opts.icon) b.append(h('span', 'gu-ico', opts.icon));
-    if (opts.sub || opts.hint) {
-      b.append(h('span', 'gu-btn-col', h('span', '', label),
-        opts.sub ? h('span', 'gu-sub', opts.sub) : null,
-        opts.hint ? h('span', 'gu-hint', opts.hint) : null));
+    if (opts.sub) {
+      b.append(h('span', 'gu-btn-col', h('span', '', label), h('span', 'gu-sub', opts.sub)));
     } else {
       b.append(h('span', '', label));
     }
@@ -293,8 +235,7 @@ export class GameUI {
   // ---------- TITLE ----------
   showTitle(s: TitleState): void {
     this.lastTitle = s;
-    const rerender = () => this.render('title', () => this.buildTitle(s), 'Main menu');
-    rerender();
+    this.render('title', () => this.buildTitle(s), 'Main menu');
   }
 
   private buildTitle(s: TitleState): HTMLElement {
@@ -306,33 +247,29 @@ export class GameUI {
     const hero = h('div', 'gu-hero',
       svg(CROWN_SVG, 'gu-crown'),
       h('h1', 'gu-logo', h('span', '', 'Crown'), h('span', '', 'Climb')),
-      h('p', 'gu-tagline', `${s.floors} floors • ${s.towerName}`),
+      h('p', 'gu-tagline', `Climb ${s.floors} floors. Claim the crown.`),
       badges.childElementCount ? badges : null,
     );
 
     const menu = h('div', 'gu-menu');
+    menu.append(s.hasRun
+      ? this.btn('Continue', () => this.cb.onContinue(), { cls: 'gu-primary', icon: '▶', sub: s.runSummary, id: 'continue' })
+      : this.btn('Play', () => this.cb.onNewGame(), { cls: 'gu-primary', icon: '▶', id: 'play' }));
+    menu.append(h('div', 'gu-grid2',
+      this.btn('How to Play', () => this.showHowTo('title'), { icon: '?', id: 'howto' }),
+      this.btn('Settings', () => this.cb.onSettings(), { icon: '⚙', id: 'settings' }),
+      this.btn('Leaderboard', () => this.cb.onLeaderboard(), { icon: '\u{1F3C6}', id: 'board' }),
+      this.btn('Multiplayer', () => this.cb.onMultiplayer(), { icon: '\u{1F465}', id: 'mp' }),
+    ));
     if (s.hasRun) {
-      menu.append(this.btn('Continue', () => this.cb.onContinue(), { cls: 'gu-primary', icon: '▶', sub: s.runSummary, id: 'continue' }));
       if (this.confirm === 'newgame') {
-        menu.append(this.confirmBox('Start over? Your current run will be lost.', 'Confirm',
+        menu.append(this.confirmBox('Start over? Your current run will be lost.', 'Start Over',
           () => { this.confirm = null; this.cb.onNewGame(); },
           () => this.setConfirm(null, rerender, '[data-gid="newgame"]')));
       } else {
-        menu.append(this.btn('New Game', () => this.setConfirm('newgame', rerender), { icon: '✦', id: 'newgame' }));
+        menu.append(this.btn('New Game', () => this.setConfirm('newgame', rerender), { cls: 'gu-ghost', icon: '✦', id: 'newgame' }));
       }
-    } else {
-      menu.append(this.btn('Play', () => this.cb.onNewGame(), { cls: 'gu-primary', icon: '▶', id: 'play' }));
     }
-    menu.append(
-      this.btn('Floor Select', () => this.openFloors('title'), { icon: '\u{1F5FA}', hint: 'Practice any floor', id: 'floors' }),
-      h('div', 'gu-grid2',
-        this.btn('How to Play', () => this.showHowTo('title'), { icon: '?', id: 'howto' }),
-        this.btn('Settings', () => this.cb.onSettings(), { icon: '⚙', id: 'settings' }),
-        this.btn('Leaderboard', () => this.cb.onLeaderboard(), { icon: '\u{1F3C6}', id: 'board' }),
-        this.btn('Multiplayer', () => this.cb.onMultiplayer(), { icon: '\u{1F465}', id: 'mp' }),
-      ),
-    );
-    if (s.devTools) menu.append(this.btn('Level Editor', () => this.cb.onEditor(), { cls: 'gu-ghost', icon: '✎', id: 'editor' }));
 
     const footer = h('div', 'gu-footer',
       s.lifetime ? h('span', 'gu-stat', s.lifetime) : null,
@@ -353,7 +290,6 @@ export class GameUI {
     const chips = h('div', 'gu-chips',
       p.floorText ? h('span', 'gu-chip gu-mono gu-gold', p.floorText) : null,
       p.timeText ? h('span', 'gu-chip gu-mono', '⏱ ' + p.timeText) : null,
-      p.practice ? h('span', 'gu-chip gu-purple', 'Practice') : null,
     );
     const head = h('div', 'gu-pause-head', h('h2', 'gu-h2', 'Paused'), chips);
 
@@ -366,7 +302,6 @@ export class GameUI {
 
     const main = h('div', 'gu-stack gu-pmain',
       this.btn('Resume', () => this.cb.onResume(), { cls: 'gu-primary', icon: '▶', id: 'resume' }),
-      this.btn('Floor Select', () => this.openFloors('pause'), { icon: '\u{1F5FA}', id: 'floors' }),
       this.btn('Settings', () => this.cb.onSettings(), { icon: '⚙', id: 'settings' }),
       this.btn('Leaderboard', () => this.cb.onLeaderboard(), { icon: '\u{1F3C6}', id: 'board' }),
       this.btn('Multiplayer', () => this.cb.onMultiplayer(), { icon: '\u{1F465}', id: 'mp' }),
@@ -385,19 +320,15 @@ export class GameUI {
     } else {
       tail.append(this.btn('Restart Run', () => this.setConfirm('restart', rerender), { cls: 'gu-danger', icon: '↺', id: 'restart' }));
     }
-    const tail2 = h('div', 'gu-grid2',
-      p.devTools ? this.btn('Developer Tools', () => this.cb.onDevPanel(), { cls: 'gu-ghost', icon: '\u{1F6E0}', id: 'dev' }) : null,
-      this.btn('Quit to Title', () => this.cb.onQuitToTitle(), { cls: 'gu-ghost', icon: '⏏', id: 'quit' }),
-    );
-    if (!p.devTools) tail2.style.gridTemplateColumns = '1fr';
+    const quit = this.btn('Quit to Title', () => this.cb.onQuitToTitle(), { cls: 'gu-ghost', icon: '⏏', id: 'quit' });
 
-    return h('div', 'gu-screen gu-pause', h('div', 'gu-card', head, main, h('div', 'gu-sep'), toggles, tail, tail2));
+    return h('div', 'gu-screen gu-pause', h('div', 'gu-card', head, main, h('div', 'gu-sep'), toggles, tail, quit));
   }
 
   // ---------- VICTORY ----------
   showVictory(v: VictoryInfo): void {
     this.lastVictory = v;
-    this.render('victory', () => this.buildVictory(v), v.practice ? 'Practice complete' : 'Summit reached');
+    this.render('victory', () => this.buildVictory(v), 'Summit reached');
   }
 
   setVictoryStatus(text: string): void {
@@ -413,19 +344,19 @@ export class GameUI {
 
     const left = h('div', 'gu-vleft',
       svg(CROWN_SVG, 'gu-crown'),
-      h('h2', 'gu-h2', v.practice ? 'Practice Complete' : 'Summit Reached!'),
+      h('h2', 'gu-h2', 'Summit Reached!'),
       h('div', 'gu-bigtime', v.time),
       v.pbText ? h('div', 'gu-pb' + (v.pbGood ? ' gu-good' : ''), v.pbText) : null,
     );
     const btns = h('div', 'gu-vbtns',
       this.btn('Play Again', () => this.cb.onVictoryAction('again'), { cls: 'gu-primary', icon: '↻', id: 'again' }),
       this.btn('Share Card', () => this.cb.onVictoryAction('share'), { icon: '\u{1F4E4}', id: 'share' }),
-      v.practice ? null : this.btn('Submit Score', () => this.cb.onVictoryAction('submit'), { icon: '⬆', id: 'submit' }),
+      this.btn('Submit Score', () => this.cb.onVictoryAction('submit'), { icon: '⬆', id: 'submit' }),
       this.btn('Leaderboard', () => this.cb.onVictoryAction('board'), { icon: '\u{1F3C6}', id: 'board' }),
       this.btn('Title', () => this.cb.onVictoryAction('title'), { cls: 'gu-ghost', icon: '⌂', id: 'title' }),
     );
     const right = h('div', 'gu-vright',
-      h('div', 'gu-tiles', tile(v.jumps, 'Jumps'), tile(v.falls, 'Falls'), tile(v.relics, 'Relics')),
+      h('div', 'gu-tiles', tile(v.jumps, 'Jumps'), tile(v.falls, 'Falls')),
       v.note ? h('p', 'gu-note', v.note) : null,
       status,
       btns,
@@ -452,21 +383,7 @@ export class GameUI {
     return screen;
   }
 
-  // ---------- FLOOR SELECT ----------
-  /** Provide floor previews up-front so the Floor Select button works without a round-trip. */
-  setFloors(floors: FloorPreview[]): void { this.lastFloors = floors; }
-
-  private openFloors(backTo: 'title' | 'pause'): void {
-    if (this.cb.onFloorSelect) this.cb.onFloorSelect(backTo);
-    else this.showFloorSelect(this.lastFloors, backTo);
-  }
-
-  showFloorSelect(floors: FloorPreview[], backTo: 'title' | 'pause'): void {
-    this.lastFloors = floors;
-    this.backTo = backTo;
-    this.render('floors', () => this.buildFloors(floors), 'Floor select');
-  }
-
+  // ---------- shared ----------
   private goBack(): void {
     if (this.backTo === 'pause' && this.lastPause) this.showPause(this.lastPause);
     else if (this.lastTitle) this.showTitle(this.lastTitle);
@@ -479,30 +396,6 @@ export class GameUI {
       this.btn('Back', () => this.goBack(), { cls: 'gu-back', icon: '←', id: 'back' }),
       h('div', 'gu-ttl', h('h2', 'gu-h2', title), sub ? h('p', '', sub) : null),
     );
-  }
-
-  private buildFloors(floors: FloorPreview[]): HTMLElement {
-    const grid = h('div', 'gu-fgrid');
-    const sorted = [...floors].sort((a, b) => b.floor - a.floor);
-    sorted.forEach((f, i) => {
-      const card = h('button', 'gu-floor');
-      card.type = 'button';
-      card.dataset.gid = `floor-${f.floor}`;
-      card.style.setProperty('--i', String(Math.min(i, 24)));
-      card.setAttribute('aria-label', `Floor ${f.floor}: ${f.name}${f.best ? ', best ' + f.best : ''}`);
-      const cv = document.createElement('canvas');
-      drawPreview(cv, f.rows);
-      const map = h('div', 'gu-map', cv, h('span', 'gu-fnum', String(f.floor)), f.isNew ? h('span', 'gu-ribbon', 'NEW') : null);
-      const chips = h('div', 'gu-chips');
-      for (const feat of f.features) chips.append(h('span', 'gu-chip', feat));
-      card.append(map, h('div', 'gu-fname', f.name));
-      if (f.features.length) card.append(chips);
-      card.append(f.best ? h('div', 'gu-best', 'Best ', h('b', '', f.best)) : h('div', 'gu-best', 'Not cleared yet'));
-      card.addEventListener('click', () => this.activate(() => this.cb.onPractice(f.floor)));
-      grid.append(card);
-    });
-    const body = sorted.length ? grid : h('div', 'gu-card gu-empty', 'No floors available yet.');
-    return h('div', 'gu-screen gu-floors', this.topbar('Floor Select', 'Practice any floor — runs here don’t affect your main climb'), body);
   }
 
   // ---------- HOW TO PLAY ----------
@@ -522,7 +415,7 @@ export class GameUI {
         'Hold to charge', 'Hold jump to build power. The longer you hold, the higher and farther you go.'),
       step(`<svg viewBox="0 0 150 74"><rect x="0" y="62" width="50" height="12" fill="#4a5568"/><rect x="100" y="34" width="50" height="40" fill="#4a5568"/>
         <path d="M25 58 Q70 -10 122 30" fill="none" stroke="#f6d55c" stroke-width="2" stroke-dasharray="5 5"/>${knight(25, 62)}</svg>`,
-        'Release to jump', 'Aim left or right, then let go. Once airborne there is no air control — commit!'),
+        'Release to jump', 'Aim left or right, then let go. Once airborne there is no air control, so commit!'),
       step(`<svg viewBox="0 0 150 74"><rect x="0" y="62" width="150" height="12" fill="#4a5568"/><rect x="128" y="0" width="22" height="62" fill="#4a5568"/>
         <path d="M30 58 L126 18 L80 56" fill="none" stroke="#63b3ed" stroke-width="2" stroke-dasharray="5 5"/>${knight(30, 62)}</svg>`,
         'Wall bounce', 'Hit a wall mid-air and you bounce off it. Use bounces to reach tricky ledges.'),
@@ -531,23 +424,17 @@ export class GameUI {
         'Big falls splat', 'Falling a long way stuns you briefly. Falls can drop you whole floors.'),
       step(`<svg viewBox="0 0 150 74"><rect x="0" y="62" width="150" height="12" fill="#4a5568"/>${knight(75, 62)}
         <circle cx="112" cy="26" r="16" fill="none" stroke="#68d391" stroke-width="2.5"/><path d="M104 26 l6 6 l11 -12" fill="none" stroke="#68d391" stroke-width="3" stroke-linecap="round"/></svg>`,
-        'Auto-save', 'Your climb saves every time you land, so you can quit any time.'),
+        'Auto-save', 'Progress saves automatically every time you land, so you can quit any time.'),
     );
 
     const legendData: [string, string, string][] = [
       ['#', 'Stone', 'solid ground and walls'],
-      ['I', 'Ice', 'slippery — you slide on landing'],
-      ['S', 'Snow', 'soft and grippy'],
+      ['I', 'Ice', 'slippery: you keep sliding after landing'],
+      ['S', 'Snow', 'soft: cushions landings, no walking'],
       ['/', 'Slopes', 'you slide down them'],
-      ['D', 'Decoy', 'looks solid, but you pass through'],
-      ['H', 'Hidden wall', 'invisible until you find it'],
-      ['B', 'Spring moss', 'bounces + boosted jump'],
-      ['=', 'One-way ledge', 'jump up through from below'],
-      ['C', 'Crumble', 'falls ~1s after you stand on it'],
-      ['G', 'Gear blocks', 'swap with their partner every 2s'],
-      ['>', 'Belts', 'carry you along while standing'],
-      ['^', 'Updrafts', 'gusting lift pushes you upward'],
-      ['R', 'Relics', 'hidden collectibles'],
+      ['B', 'Slime', 'bouncy: landing bounces you, and charge-jumping off it launches you much higher'],
+      ['>', 'Moving belts', 'carry you along while you stand or charge'],
+      ['~', 'Wind', 'on some floors, gusts push your jumps sideways'],
     ];
     const legend = h('div', 'gu-legend');
     for (const [ch, name, desc] of legendData) {
@@ -570,11 +457,12 @@ export class GameUI {
         li('Stick / D-pad to aim'),
         li(k('Start'), ' pause • D-pad + ', k('A'), ' navigate menus'))),
     );
+    const tip = h('p', 'gu-tip', 'Stuck? Type ', k('goto'), ' while playing to teleport to any coordinates. Teleported runs don’t count for the leaderboard.');
 
     const card = h('div', 'gu-card',
       h('div', '', h('h3', 'gu-h3', 'The basics'), steps),
       h('div', '', h('h3', 'gu-h3', 'Blocks'), legend),
-      h('div', '', h('h3', 'gu-h3', 'Controls'), ctrls),
+      h('div', '', h('h3', 'gu-h3', 'Controls'), ctrls, tip),
     );
     return h('div', 'gu-screen gu-howto', this.topbar('How to Play', 'Climb the tower. Reach the crown.'), card);
   }
@@ -596,7 +484,7 @@ export class GameUI {
           this.root.querySelector<HTMLElement>(`[data-gid="${id}"]`)?.focus({ preventScroll: true });
           return true;
         }
-        if (this.screen === 'floors' || this.screen === 'howto') { this.cb.onUiSound?.(); this.goBack(); return true; }
+        if (this.screen === 'howto') { this.cb.onUiSound?.(); this.goBack(); return true; }
         if (this.screen === 'pause') { this.cb.onUiSound?.(); this.cb.onResume(); return true; }
         return true;
       case 'Enter':
@@ -623,25 +511,6 @@ export class GameUI {
     if (!list.length) return;
     if (!cur) { list[0].focus(); return; }
     const idx = list.indexOf(cur);
-
-    if (this.screen === 'floors' && cur.classList.contains('gu-floor')) {
-      const cards = list.filter((e) => e.classList.contains('gu-floor'));
-      const ci = cards.indexOf(cur);
-      const top0 = cards[0].offsetTop;
-      let cols = 0;
-      while (cols < cards.length && cards[cols].offsetTop === top0) cols++;
-      cols = Math.max(1, cols);
-      let ni = ci;
-      if (code === 'ArrowLeft') ni = ci - 1;
-      else if (code === 'ArrowRight') ni = ci + 1;
-      else if (code === 'ArrowUp') ni = ci - cols;
-      else ni = Math.min(cards.length - 1, ci + cols);
-      if (ni < 0) { list[0].focus(); return; } // back button
-      if (ni >= cards.length) ni = cards.length - 1;
-      if (ni !== ci || code === 'ArrowDown') { cards[ni].focus(); cards[ni].scrollIntoView({ block: 'nearest' }); }
-      return;
-    }
-
     const forward = code === 'ArrowDown' || code === 'ArrowRight';
     const ni = idx < 0 ? 0 : (idx + (forward ? 1 : -1) + list.length) % list.length;
     list[ni].focus();

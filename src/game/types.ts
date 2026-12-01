@@ -93,7 +93,11 @@ export interface SecretWarpDef {
   readonly label: string;
 }
 
+export type FloorTheme = 'stone' | 'wood' | 'frost' | 'temple' | 'brass' | 'village' | 'storm';
+
 export interface FloorMeta {
   readonly name: string;
   readonly windMultiplier: number;
+  /** Tile skin used to draw this floor's blocks */
+  readonly theme?: FloorTheme;
 }

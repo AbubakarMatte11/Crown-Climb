@@ -4,7 +4,7 @@ export interface VictoryCardStats {
   time: string;
   jumps: number;
   falls: number;
-  relics: string;
+  relics?: string;
   preset: string;
   mirror: boolean;
   towerName: string;
@@ -105,8 +105,8 @@ function renderCard(s: VictoryCardStats): HTMLCanvasElement {
     ['TIME', s.time],
     ['JUMPS', String(s.jumps)],
     ['FALLS', String(s.falls)],
-    ['RELICS', s.relics],
   ];
+  if (s.relics) stats.push(['RELICS', s.relics]);
   stats.forEach(([label, value], i) => {
     const x = 72 + i * 260;
     ctx.fillStyle = '#a0aec0';

@@ -18,7 +18,7 @@ const RIGHT = 2;
 const JUMP = 4;
 const DT = GAME_CONFIG.FIXED_DT;
 
-function verify(preset: PhysicsPresetId, mirror: boolean): { ok: boolean; topFloor: number; states: number } {
+function verify(preset: PhysicsPresetId, mirror: boolean, fromFloor = 1, singleFloor = false): { ok: boolean; topFloor: number; states: number } {
   applyPhysicsPreset(preset);
   devConfig.cheats.disableWind = true;
   const def = mirror ? mirrorTowerDef(defaultTowerDef()) : defaultTowerDef();
@@ -62,6 +62,20 @@ function verify(preset: PhysicsPresetId, mirror: boolean): { ok: boolean; topFlo
   const queue: SimSnapshot[] = [];
   let topFloor = 1;
 
+  if (fromFloor > 1) {
+    // Start on the lowest standable tile of that floor, nearest the middle
+    const top = (total - fromFloor) * 22;
+    const cols = Array.from({ length: 28 }, (_, i) => i + 1).sort((a, b) => Math.abs(a - 14.5) - Math.abs(b - 14.5));
+    let placed = false;
+    for (let r = top + 21; r >= top + 2 && !placed; r--) {
+      for (const c of cols) {
+        if (!sim.tileMap.isSolidAt(c, r) || sim.tileMap.isSolidAt(c, r - 1) || sim.tileMap.isSolidAt(c, r - 2)) continue;
+        sim.player.teleport(c * 16, r * 16 - 24);
+        placed = true;
+        break;
+      }
+    }
+  }
   input.reset();
   if (settle() !== 'rest') return { ok: false, topFloor, states: 0 };
   seen.add(keyOf());
@@ -91,6 +105,8 @@ function verify(preset: PhysicsPresetId, mirror: boolean): { ok: boolean; topFlo
             if (result === 'win') return { ok: true, topFloor: total, states: seen.size };
             if (result !== 'rest') continue;
             const f = sim.floorNumber;
+            if (singleFloor && f > fromFloor) return { ok: true, topFloor: f, states: seen.size };
+            if (singleFloor && f < fromFloor) continue;
             if (f > topFloor) topFloor = f;
             const k = keyOf();
             if (seen.has(k)) continue;
@@ -107,10 +123,24 @@ function verify(preset: PhysicsPresetId, mirror: boolean): { ok: boolean; topFlo
 const args = process.argv.slice(2);
 const presets: PhysicsPresetId[] = args.includes('--classic') ? ['classic'] : args.includes('--crown') ? ['crown'] : ['crown', 'classic'];
 let failed = false;
+const perFloor = args.includes('--per-floor');
 for (const preset of presets) {
+  if (perFloor) {
+    const onlyArg = args.find((a) => a.startsWith('--floor='));
+    const floors = onlyArg ? [Number(onlyArg.slice(8))] : Array.from({ length: 14 }, (_, i) => i + 1);
+    for (const fl of floors) {
+      const t0 = Date.now();
+      const r = verify(preset, false, fl, true);
+      console.log(`${preset} floor ${fl}: ${r.ok ? 'OK' : 'STUCK'} (${r.states} states, ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+      if (!r.ok) failed = true;
+    }
+    continue;
+  }
+
   for (const mirror of args.includes('--mirror') ? [false, true] : [false]) {
     const t0 = Date.now();
-    const r = verify(preset, mirror);
+    const fromArg = args.find((a) => a.startsWith('--from='));
+    const r = verify(preset, mirror, fromArg ? Number(fromArg.slice(7)) : 1);
     console.log(
       `${preset}${mirror ? ' (mirror)' : ''}: ${r.ok ? 'CLIMBABLE' : `STUCK at floor ${r.topFloor}`} — ${r.states} rest states, ${((Date.now() - t0) / 1000).toFixed(1)}s`
     );

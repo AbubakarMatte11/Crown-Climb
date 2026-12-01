@@ -1,16 +1,7 @@
 import './style.css';
 import './assets/mobile.css';
 import { GAME_CONFIG, PLAYER_PHYSICS } from './config/constants';
-import {
-  applyPhysicsPreset,
-  areGameplayCheatsActive,
-  devConfig,
-  isPhysicsModified,
-  loadStoredDevConfig,
-  resetDevConfig,
-  saveDevConfig,
-} from './config/devConfig';
-import { DEV_TOOLS_ENABLED, EDIT_MODE_REQUESTED } from './config/env';
+import { applyPhysicsPreset, devConfig } from './config/devConfig';
 import { PHYSICS_PRESETS, type PhysicsPresetId } from './config/presets';
 import { onSettingsChange, settings, updateSettings } from './config/settings';
 import { GameLoop } from './engine/GameLoop';
@@ -32,7 +23,6 @@ import { TouchControls } from './engine/TouchControls';
 import { Camera } from './game/Camera';
 import { CheatManager } from './game/CheatManager';
 import { createKnightSpriteSheet } from './game/createKnightSpriteSheet';
-import { DevPanel } from './game/DevPanel';
 import { GameSim, type SimEvents } from './game/GameSim';
 import { GhostRunner } from './game/Ghost';
 import { LeaderboardModal } from './game/LeaderboardModal';
@@ -42,33 +32,13 @@ import { InputRecorder } from './game/Replay';
 import { SceneryRenderer } from './game/SceneryRenderer';
 import { SettingsMenu } from './game/SettingsMenu';
 import { getFloorMeta, setActiveFloorMeta } from './game/testTower';
-import { GameUI, type FloorPreview } from './ui/GameUI';
-import { ROWS_PER_SCREEN } from './game/TileMap';
-import {
-  boardKey,
-  clearCustomTowerDef,
-  decodeShareCode,
-  defaultTowerDef,
-  encodeShareCode,
-  isTowerVerified,
-  loadCustomTowerDef,
-  markTowerVerified,
-  mirrorTowerDef,
-  saveCustomTowerDef,
-  towerHash,
-  type TowerDef,
-} from './game/TowerDef';
+import { boardKey, defaultTowerDef, mirrorTowerDef, towerHash, type TowerDef } from './game/TowerDef';
 import type { Rect } from './game/types';
 import { shareVictoryCard } from './game/VictoryCard';
 import { fetchBoard, fetchReplay, submitRun } from './net/LeaderboardClient';
+import { GameUI } from './ui/GameUI';
 
-type GameScreen =
-  | 'title'
-  | 'playing'
-  | 'paused'
-  | 'teleport'
-  | 'victory'
-  | 'multiplayer';
+type GameScreen = 'title' | 'playing' | 'paused' | 'teleport' | 'victory' | 'multiplayer';
 
 function formatTime(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -80,7 +50,6 @@ interface CrispCanvasState {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   applyTransform: () => void;
-  clientToLogical: (clientX: number, clientY: number) => { x: number; y: number };
   /** Canvas pixels per logical pixel */
   deviceScale: () => number;
   /** CSS pixels per logical pixel */
@@ -134,17 +103,6 @@ function setupCrispCanvas(): CrispCanvasState {
     ctx.imageSmoothingQuality = 'high';
   };
 
-  const clientToLogical = (
-    clientX: number,
-    clientY: number
-  ): { x: number; y: number } => {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: ((clientX - rect.left) / rect.width) * GAME_CONFIG.VIRTUAL_WIDTH,
-      y: ((clientY - rect.top) / rect.height) * GAME_CONFIG.VIRTUAL_HEIGHT,
-    };
-  };
-
   window.addEventListener('resize', resize);
   window.visualViewport?.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => {
@@ -156,7 +114,6 @@ function setupCrispCanvas(): CrispCanvasState {
     canvas,
     ctx,
     applyTransform,
-    clientToLogical,
     deviceScale: () => currentScale * currentDpr,
     displayScale: () => currentScale,
     resize,
@@ -220,40 +177,16 @@ function drawCrispText(
   ctx.fillText(text, x, y);
 }
 
-async function bootstrap(): Promise<void> {
-  if (DEV_TOOLS_ENABLED) {
-    loadStoredDevConfig();
-    document.body.classList.add('dev-tools');
-  }
-
+function bootstrap(): void {
   const records = new Records();
-  const params = new URLSearchParams(window.location.search);
-
-  // --- Tower selection: ?tower= share code > dev custom tower > default ---
-  let towerSource: 'default' | 'shared' | 'custom' = 'default';
-  let baseDef: TowerDef = defaultTowerDef();
-  const shareCode = params.get('tower');
-  if (shareCode) {
-    const shared = await decodeShareCode(shareCode);
-    if (shared) {
-      baseDef = shared;
-      towerSource = 'shared';
-    }
-  } else if (EDIT_MODE_REQUESTED) {
-    // Your edited tower only loads in the level maker (?edit); normal play always uses the latest tower
-    const custom = loadCustomTowerDef();
-    if (custom) {
-      baseDef = custom;
-      towerSource = 'custom';
-    }
-  }
+  const baseDef: TowerDef = defaultTowerDef();
 
   let runPreset: PhysicsPresetId = settings.preset;
   let runMirror = settings.mirror && records.hasAnyWin();
   applyPhysicsPreset(runPreset);
 
   const crisp = setupCrispCanvas();
-  const { canvas, ctx, applyTransform, clientToLogical } = crisp;
+  const { ctx, applyTransform } = crisp;
   const input = new InputManager();
   const gamepad = new GamepadInput();
   const sound = new SoundManager();
@@ -279,16 +212,12 @@ async function bootstrap(): Promise<void> {
 
   const currentHash = (): string => towerHash(baseDef);
   const currentBoardKey = (): string => boardKey(baseDef, runPreset, runMirror);
-  const slotName = (): string => (towerSource === 'default' ? '' : `t_${currentHash()}`);
-  const saveManager = new SaveManager(slotName());
+  const saveManager = new SaveManager('');
 
   // --- Run state ---
   let screen: GameScreen = 'title';
   let winTicks: number | null = null;
   let visualClock = 0;
-  let hoverTile: { col: number; row: number } | null = null;
-  let isPainting = false;
-  let paintErase = false;
   let recorder = new InputRecorder();
   let replayValid = true;
   let runCheated = false;
@@ -304,13 +233,12 @@ async function bootstrap(): Promise<void> {
   let localEmote: { text: string; until: number } | null = null;
   let inRace = false;
 
-  // Floor & Secret announcement banner state
-  let lastAnnouncedFloor = 1;
+  // Floor announcement banner (only the first time a floor is reached in a run)
   let bannerText = '';
   let bannerSubtext = '';
   let bannerTimer = 0;
 
-  const showBanner = (title: string, subtitle = '', duration = 2.6): void => {
+  const showBanner = (title: string, subtitle = '', duration = 2.2): void => {
     bannerText = title;
     bannerSubtext = subtitle;
     bannerTimer = duration;
@@ -318,16 +246,10 @@ async function bootstrap(): Promise<void> {
 
   const elapsedSeconds = (): number => sim.ticks / GAME_CONFIG.FIXED_FPS;
 
-  const markCheated = (): void => {
-    runCheated = true;
-  };
-
-  const runEligible = (): boolean =>
-    !practiceMode &&
-    !runCheated && !runAssisted && replayValid && !runSharedWind && towerSource !== 'custom';
+  const runEligible = (): boolean => !runCheated && !runAssisted && replayValid && !runSharedWind;
 
   const persistProgress = (): void => {
-    if (screen === 'victory' || sim.won) return;
+    if (screen === 'victory' || sim.won || sim.ticks === 0) return;
     const data: SaveDataV2 = {
       version: 2,
       towerHash: currentHash(),
@@ -388,15 +310,20 @@ async function bootstrap(): Promise<void> {
     showBanner('GHOST LOADED', `Racing ${name}`, 2);
   };
 
-  // --- Restore save (v2 full state, or migrate the old position-only save) ---
+  // --- Restore save (full state; saves from an older tower layout are discarded) ---
   const restoreSave = (): void => {
     const saved = saveManager.load();
-    if (
-      saved &&
-      saved.towerHash === currentHash() &&
-      saved.preset === runPreset &&
-      saved.mirror === runMirror
-    ) {
+    if (saved && saved.towerHash === currentHash()) {
+      if (saved.preset !== runPreset || saved.mirror !== runMirror) {
+        // Continue the saved run with the options it was started with
+        runPreset = saved.preset === 'classic' ? 'classic' : 'crown';
+        runMirror = saved.mirror;
+        applyPhysicsPreset(runPreset);
+        playDef = playDefFor(runMirror);
+        sim.loadTower(playDef);
+        sim.setModifiers({ mirror: runMirror });
+        camera.setTotalScreens(tileMap.totalScreens);
+      }
       sim.restore(saved.sim);
       player.unstick(tileMap);
       if (player.state === 'charging') player.state = 'idle';
@@ -408,42 +335,12 @@ async function bootstrap(): Promise<void> {
       splits = Array.isArray(saved.splits) ? saved.splits.slice() : [];
       return;
     }
-    if (saved && saved.towerHash === currentHash() && (saved.preset !== runPreset || saved.mirror !== runMirror)) {
-      // Saved run used other options: continue it with those options
-      runPreset = saved.preset === 'classic' ? 'classic' : 'crown';
-      runMirror = saved.mirror;
-      applyPhysicsPreset(runPreset);
-      playDef = playDefFor(runMirror);
-      sim.loadTower(playDef);
-      sim.setModifiers({ mirror: runMirror });
-      camera.setTotalScreens(tileMap.totalScreens);
-      restoreSave();
-      return;
-    }
-    const legacy = saveManager.loadLegacy();
-    if (legacy && towerSource === 'default' && runPreset === 'crown' && !runMirror) {
-      // v1 measured y from the top of the old 10-floor tower (220 rows)
-      const shift = (tileMap.rows - 220) * GAME_CONFIG.TILE_SIZE;
-      const y = legacy.y + shift;
-      const maxY = tileMap.rows * GAME_CONFIG.TILE_SIZE - GAME_CONFIG.TILE_SIZE - PLAYER_PHYSICS.HEIGHT;
-      if (y >= 16 && y <= maxY && legacy.x >= 16 && legacy.x <= 448) {
-        sim.reset();
-        player.teleport(legacy.x, y);
-        player.facing = legacy.facing;
-        player.jumps = legacy.jumps;
-        player.falls = legacy.falls;
-        player.unstick(tileMap);
-        sim.ticks = Math.round(legacy.elapsedSeconds * GAME_CONFIG.FIXED_FPS);
-        replayValid = false;
-      }
-      saveManager.clearLegacy();
-    }
+    saveManager.clearLegacy();
   };
 
   sim.reset();
   restoreSave();
   camera.follow(player.centerY);
-  lastAnnouncedFloor = camera.floorNumber;
   void setupGhost();
 
   const resetRun = (): void => {
@@ -451,17 +348,16 @@ async function bootstrap(): Promise<void> {
     sim.reset();
     recorder = new InputRecorder();
     replayValid = true;
-    runCheated = areGameplayCheatsActive() || isPhysicsModified();
+    runCheated = false;
     runAssisted = false;
     runSharedWind = windSystem.usesSharedClock;
-    splits = [];
+    splits = [1];
     winTicks = null;
     victoryPb = null;
     particles.clear();
     input.resetToggle();
     camera.follow(player.centerY);
-    lastAnnouncedFloor = camera.floorNumber;
-    showBanner(`FLOOR 1`, getFloorMeta(1).name, 2.2);
+    showBanner('FLOOR 1', getFloorMeta(1).name, 2.2);
     screen = 'playing';
     ghost?.reset();
     void setupGhost();
@@ -478,12 +374,8 @@ async function bootstrap(): Promise<void> {
     setActiveFloorMeta(playDef.floors);
     camera.setTotalScreens(tileMap.totalScreens);
     updateSettings({ preset: runPreset, mirror: runMirror });
+    ui.hideAll();
     resetRun();
-    showBanner(
-      `NEW RUN — ${PHYSICS_PRESETS[runPreset].label.toUpperCase()} PHYSICS`,
-      runMirror ? 'Mirror Tower (NG+): stronger wind, snow no longer cushions' : getFloorMeta(1).name,
-      2.6
-    );
   };
 
   // --- Settings ---
@@ -535,7 +427,7 @@ async function bootstrap(): Promise<void> {
     const pbText = rec.bestTicks !== null ? `Your best: ${formatTicks(rec.bestTicks)} (${rec.wins} wins)` : undefined;
     leaderboardModal.open(
       currentBoardKey(),
-      `${baseDef.name} — ${PHYSICS_PRESETS[runPreset].label}${runMirror ? ' • Mirror' : ''}`,
+      `${PHYSICS_PRESETS[runPreset].label} physics${runMirror ? ' • Mirror' : ''}`,
       {
         onRaceGhost: (id, name) => {
           leaderboardModal.close();
@@ -562,8 +454,8 @@ async function bootstrap(): Promise<void> {
   let screenBeforeMp: GameScreen = 'playing';
 
   const openMpModal = (): void => {
-    if (devPanel.isOpen) devPanel.close();
     screenBeforeMp = screen === 'paused' ? 'playing' : screen;
+    ui.hideAll();
     mpModal.classList.remove('hidden');
     screen = 'multiplayer';
   };
@@ -572,7 +464,9 @@ async function bootstrap(): Promise<void> {
     mpModal.classList.add('hidden');
     mpNameInput.blur();
     mpCodeInput.blur();
-    screen = screenBeforeMp === 'title' ? 'title' : screenBeforeMp === 'victory' ? 'victory' : 'playing';
+    if (screenBeforeMp === 'title') goToTitle();
+    else if (screenBeforeMp === 'victory') screen = 'victory';
+    else screen = 'playing';
     input.blockUntilReleased('jump');
   };
 
@@ -606,15 +500,15 @@ async function bootstrap(): Promise<void> {
     inRace = true;
     saveManager.setSlot('race');
     windSystem.setClockOffsetMs(null);
-    const preset = info.preset === 'classic' ? 'classic' : 'crown';
-    runPreset = preset;
+    runPreset = info.preset === 'classic' ? 'classic' : 'crown';
     runMirror = info.mirror;
     applyPhysicsPreset(runPreset);
     playDef = playDefFor(runMirror);
     sim.loadTower(playDef);
     sim.setModifiers({ mirror: runMirror });
     camera.setTotalScreens(tileMap.totalScreens);
-    if (mpModal && !mpModal.classList.contains('hidden')) closeMpModal();
+    if (!mpModal.classList.contains('hidden')) closeMpModal();
+    ui.hideAll();
     resetRun();
     runSharedWind = false;
     ghost = null;
@@ -624,7 +518,7 @@ async function bootstrap(): Promise<void> {
   const leaveRace = (): void => {
     if (!inRace) return;
     inRace = false;
-    saveManager.setSlot(slotName());
+    saveManager.setSlot('');
     runPreset = settings.preset;
     runMirror = settings.mirror && records.hasAnyWin();
     applyPhysicsPreset(runPreset);
@@ -635,7 +529,6 @@ async function bootstrap(): Promise<void> {
     sim.reset();
     restoreSave();
     camera.follow(player.centerY);
-    lastAnnouncedFloor = camera.floorNumber;
     showBanner('BACK TO YOUR SOLO RUN', '', 2);
   };
 
@@ -691,21 +584,18 @@ async function bootstrap(): Promise<void> {
   mpCloseBtn.addEventListener('click', closeMpModal);
 
   // Save the exact state when the tab hides or closes (no refresh rewinds)
-  const onPageHide = (): void => {
-    if (screen !== 'title' && screen !== 'victory') persistProgress();
-  };
   window.addEventListener('pagehide', () => {
-    onPageHide();
+    persistProgress();
     mp.disconnect();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      onPageHide();
+      persistProgress();
       if (screen === 'playing' && !mp.isConnected) openPause();
     }
   });
 
-  // --- Teleport Modal ---
+  // --- Teleport (type "goto" while playing; the only cheat) ---
   const teleportModal = document.getElementById('teleport-modal') as HTMLDivElement;
   const teleportForm = document.getElementById('teleport-form') as HTMLFormElement;
   const teleportHint = document.getElementById('teleport-hint') as HTMLParagraphElement;
@@ -713,9 +603,8 @@ async function bootstrap(): Promise<void> {
   const teleportCancel = document.getElementById('teleport-cancel') as HTMLButtonElement;
 
   const openTeleportModal = (): void => {
-    if (!DEV_TOOLS_ENABLED) return;
     const worldHeight = tileMap.rows * GAME_CONFIG.TILE_SIZE;
-    teleportHint.textContent = `Now: (${Math.round(player.x)}, ${Math.round(player.y)}) | X: 16..448, Y: 16..${worldHeight - 40} | f1..f${tileMap.totalScreens} or summit`;
+    teleportHint.textContent = `Now: (${Math.round(player.x)}, ${Math.round(player.y)}) • X: 16..448, Y: 16..${worldHeight - 40} • or f1..f${tileMap.totalScreens} / summit. Teleported runs are not ranked.`;
     teleportInput.value = `${Math.round(player.x)}, ${Math.round(player.y)}`;
     teleportModal.classList.remove('hidden');
     screen = 'teleport';
@@ -732,338 +621,42 @@ async function bootstrap(): Promise<void> {
     input.blockUntilReleased('jump');
   };
 
-  const teleportPlayer = (x: number, y: number): void => {
-    player.teleport(x, y);
-    player.unstick(tileMap);
-    camera.follow(player.centerY);
-    markCheated();
-    persistProgress();
-  };
-
-  const summitStandPoint = (): { x: number; y: number } => ({
-    x: playDef.summit.x + playDef.summit.width / 2 - PLAYER_PHYSICS.WIDTH / 2,
-    y: playDef.summit.y + 30,
-  });
-
   teleportForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const raw = teleportInput.value.trim().toLowerCase();
     const dest =
       raw === 'summit' || raw === 'top'
-        ? summitStandPoint()
+        ? {
+            x: playDef.summit.x + playDef.summit.width / 2 - PLAYER_PHYSICS.WIDTH / 2,
+            y: playDef.summit.y + 30,
+          }
         : cheats.parseDestination(teleportInput.value, tileMap.totalScreens);
-    if (dest) teleportPlayer(dest.x, dest.y);
+    if (dest) {
+      player.teleport(dest.x, dest.y);
+      player.unstick(tileMap);
+      camera.follow(player.centerY);
+      runCheated = true;
+      replayValid = false;
+      persistProgress();
+    }
     closeTeleportModal();
   });
 
   teleportCancel.addEventListener('click', closeTeleportModal);
 
-  // --- Level editor helpers (undo/redo, rect fill, eyedropper) ---
-  type TileChange = { col: number; row: number; from: string; to: string };
-  const undoStack: TileChange[][] = [];
-  const redoStack: TileChange[][] = [];
-  let currentStroke: TileChange[] | null = null;
-  let rectStart: { col: number; row: number } | null = null;
-
-  const persistCustomTower = (): void => {
-    baseDef = { ...baseDef, rows: runMirror ? mirrorTowerDef({ ...baseDef, rows: tileMap.exportAscii() }).rows : tileMap.exportAscii() };
-    if (towerSource === 'default') towerSource = 'custom';
-    saveCustomTowerDef(baseDef);
-    replayValid = false;
-    markCheated();
-  };
-
-  const setTileRecorded = (col: number, row: number, ch: string): boolean => {
-    const from = tileMap.getCharAt(col, row);
-    if (!tileMap.setTileByChar(col, row, ch)) return false;
-    (currentStroke ??= []).push({ col, row, from, to: ch });
-    return true;
-  };
-
-  const endStroke = (): void => {
-    if (currentStroke && currentStroke.length > 0) {
-      undoStack.push(currentStroke);
-      if (undoStack.length > 200) undoStack.shift();
-      redoStack.length = 0;
-      persistCustomTower();
-    }
-    currentStroke = null;
-  };
-
-  const applyChanges = (changes: TileChange[], reverse: boolean): void => {
-    const list = reverse ? [...changes].reverse() : changes;
-    for (const c of list) tileMap.setTileByChar(c.col, c.row, reverse ? c.from : c.to);
-    persistCustomTower();
-  };
-
-  const undo = (): void => {
-    const s = undoStack.pop();
-    if (!s) return;
-    applyChanges(s, true);
-    redoStack.push(s);
-  };
-
-  const redo = (): void => {
-    const s = redoStack.pop();
-    if (!s) return;
-    applyChanges(s, false);
-    undoStack.push(s);
-  };
-
-  const currentFloorIndex = (): number => camera.floorNumber - 1;
-
-  // --- Developer Config Drawer ---
-  const devPanel = new DevPanel({
-    getTotalScreens: () => tileMap.totalScreens,
-    getPlayerPosition: () => ({
-      x: player.x,
-      y: player.y,
-      floor: camera.floorNumber,
-    }),
-    teleportTo: (x, y) => {
-      teleportPlayer(x, y);
-      if (screen === 'title' || screen === 'victory') screen = 'playing';
-    },
-    teleportFloor: (floor) => {
-      const dest = cheats.parseDestination(`f${floor}`, tileMap.totalScreens);
-      if (!dest) return;
-      teleportPlayer(dest.x, dest.y);
-      if (screen === 'title' || screen === 'victory') screen = 'playing';
-    },
-    teleportSummit: () => {
-      const p = summitStandPoint();
-      teleportPlayer(p.x, p.y);
-      if (screen === 'title' || screen === 'victory') screen = 'playing';
-    },
-    triggerVictory: () => {
-      markCheated();
-      onVictory();
-    },
-    resetRun,
-    addTopFloor: () => {
-      tileMap.addTopFloor();
-      player.y += GAME_CONFIG.VIRTUAL_HEIGHT;
-      player.prevY = player.y;
-      baseDef = { ...baseDef, floors: [...baseDef.floors, getFloorMeta(baseDef.floors.length + 1)] };
-      camera.setTotalScreens(tileMap.totalScreens);
-      camera.follow(player.centerY);
-      persistCustomTower();
-      sim.def = { ...playDef, rows: tileMap.exportAscii(), floors: baseDef.floors };
-      playDef = sim.def;
-      setActiveFloorMeta(playDef.floors);
-      sim.refreshWindZones();
-      persistProgress();
-    },
-    removeTopFloor: () => {
-      if (!tileMap.removeTopFloor()) return;
-      player.y = Math.max(32, player.y - GAME_CONFIG.VIRTUAL_HEIGHT);
-      player.prevY = player.y;
-      baseDef = { ...baseDef, floors: baseDef.floors.slice(0, tileMap.totalScreens) };
-      camera.setTotalScreens(tileMap.totalScreens);
-      camera.follow(player.centerY);
-      persistCustomTower();
-      sim.def = { ...playDef, rows: tileMap.exportAscii(), floors: baseDef.floors };
-      playDef = sim.def;
-      setActiveFloorMeta(playDef.floors);
-      sim.refreshWindZones();
-      persistProgress();
-    },
-    resetTower: () => {
-      clearCustomTowerDef();
-      towerSource = 'default';
-      baseDef = defaultTowerDef();
-      playDef = playDefFor(runMirror);
-      sim.loadTower(playDef);
-      setActiveFloorMeta(playDef.floors);
-      camera.setTotalScreens(tileMap.totalScreens);
-      saveManager.setSlot(slotName());
-      resetRun();
-    },
-    copyTowerTs: async () => {
-      await navigator.clipboard?.writeText(tileMap.exportTypeScript());
-    },
-    onClose: () => {
-      if (screen === 'paused') screen = 'playing';
-      input.blockUntilReleased('jump');
-    },
-    undo,
-    redo,
-    canUndo: () => undoStack.length > 0,
-    canRedo: () => redoStack.length > 0,
-    getFloorInfo: () => {
-      const meta = getFloorMeta(camera.floorNumber);
-      return { floor: camera.floorNumber, name: meta.name, wind: meta.windMultiplier };
-    },
-    setFloorInfo: (name, wind) => {
-      const floors = [...baseDef.floors];
-      floors[currentFloorIndex()] = { name: name.slice(0, 24) || `Floor ${camera.floorNumber}`, windMultiplier: Math.max(0, Math.min(2, wind)) };
-      baseDef = { ...baseDef, floors };
-      playDef = { ...playDef, floors };
-      sim.def = playDef;
-      setActiveFloorMeta(floors);
-      sim.refreshWindZones();
-      persistCustomTower();
-    },
-    getShareLink: async () => {
-      const hash = currentHash();
-      if (towerSource !== 'default' && !isTowerVerified(hash)) {
-        return 'Beat this tower once from Floor 1 with no cheats to unlock sharing (clear check).';
-      }
-      const code = await encodeShareCode(baseDef);
-      const url = `${window.location.origin}${window.location.pathname}?tower=${code}`;
-      try {
-        await navigator.clipboard?.writeText(url);
-        return `Share link copied! (${code.length} chars)`;
-      } catch {
-        return url;
-      }
-    },
-    importShareCode: async (codeOrUrl) => {
-      const code = codeOrUrl.includes('tower=') ? new URL(codeOrUrl, window.location.href).searchParams.get('tower') ?? '' : codeOrUrl.trim();
-      const def = await decodeShareCode(code);
-      if (!def) return false;
-      baseDef = def;
-      towerSource = 'custom';
-      saveCustomTowerDef(def);
-      playDef = playDefFor(runMirror);
-      sim.loadTower(playDef);
-      setActiveFloorMeta(playDef.floors);
-      camera.setTotalScreens(tileMap.totalScreens);
-      saveManager.setSlot(slotName());
-      resetRun();
-      return true;
-    },
-    playFromHere: () => {
-      devConfig.editor.tileEditMode = false;
-      saveDevConfig();
-      devPanel.close();
-      screen = 'playing';
-    },
-  });
-
-  if (DEV_TOOLS_ENABLED) {
-    (window as unknown as Record<string, unknown>).__CROWN_DEV__ = {
-      config: devConfig,
-      saveConfig: saveDevConfig,
-      resetConfig: resetDevConfig,
-      openPanel: () => devPanel.open(),
-      tp: (x: number, y: number) => teleportPlayer(x, y),
-      floor: (f: number) => {
-        const dest = cheats.parseDestination(`f${f}`, tileMap.totalScreens);
-        if (dest) teleportPlayer(dest.x, dest.y);
-      },
-      exportTower: () => tileMap.exportTypeScript(),
-      sim,
-    };
-  }
-
-  // --- Practice mode (Floor Select) ---
-  let practiceMode = false;
-  let practiceFloor = 1;
-  let practiceCleared = false;
-
-  /** Lowest standable spot of a floor, nearest the middle */
-  const findFloorSpawn = (floor: number): { x: number; y: number } => {
-    const T = GAME_CONFIG.TILE_SIZE;
-    const screenIdx = Math.max(0, tileMap.totalScreens - floor);
-    const top = screenIdx * ROWS_PER_SCREEN;
-    const cols = Array.from({ length: tileMap.cols - 2 }, (_, i) => i + 1).sort(
-      (a, b) => Math.abs(a - 14.5) - Math.abs(b - 14.5)
-    );
-    for (let r = top + ROWS_PER_SCREEN - 1; r >= top + 2; r--) {
-      for (const c of cols) {
-        if (!tileMap.isSolidAt(c, r)) continue;
-        if (tileMap.isSolidAt(c, r - 1) || tileMap.isSolidAt(c, r - 2)) continue;
-        return { x: c * T, y: r * T - PLAYER_PHYSICS.HEIGHT };
-      }
-    }
-    return { x: 232, y: top * T + 200 };
-  };
-
-  const enterPractice = (floor: number): void => {
-    if (!practiceMode && sim.ticks > 0 && !sim.won) persistProgress();
-    if (inRace) return;
-    practiceMode = true;
-    practiceFloor = Math.max(1, Math.min(tileMap.totalScreens, floor));
-    practiceCleared = false;
-    saveManager.setSlot('practice');
-    resetRun();
-    const spawn = findFloorSpawn(practiceFloor);
-    player.teleport(spawn.x, spawn.y);
-    player.unstick(tileMap);
-    replayValid = false;
-    ghost = null;
-    camera.follow(player.centerY);
-    lastAnnouncedFloor = camera.floorNumber;
-    ui.hideAll();
-    screen = 'playing';
-    input.blockUntilReleased('jump');
-    showBanner(`PRACTICE — FLOOR ${practiceFloor}`, getFloorMeta(practiceFloor).name, 2.6);
-  };
-
-  const exitPractice = (): void => {
-    if (!practiceMode) return;
-    practiceMode = false;
-    saveManager.setSlot(slotName());
-    sim.reset();
-    recorder = new InputRecorder();
-    replayValid = true;
-    runCheated = false;
-    runAssisted = false;
-    splits = [];
-    restoreSave();
-    camera.follow(player.centerY);
-    lastAnnouncedFloor = camera.floorNumber;
-    void setupGhost();
-  };
-
-  // --- DOM menus (title / pause / victory / floor select / how to play) ---
-  const NEW_FLOORS = new Set([11, 12, 13, 14]);
-  const FEATURE_NAMES: Readonly<Record<string, string>> = {
-    I: 'Ice', S: 'Snow', '/': 'Slopes', '\\': 'Slopes', D: 'Decoys', H: 'Secrets', B: 'Springs',
-    '=': 'One-way', C: 'Crumble', G: 'Gears', g: 'Gears', '<': 'Belts', '>': 'Belts', '^': 'Updraft', R: 'Relic',
-  };
-
-  const floorPreviews = (): FloorPreview[] => {
-    const rec = records.get(currentBoardKey());
-    const rows = tileMap.exportAscii();
-    const out: FloorPreview[] = [];
-    for (let f = tileMap.totalScreens; f >= 1; f--) {
-      const s = tileMap.totalScreens - f;
-      const slice = rows.slice(s * ROWS_PER_SCREEN, (s + 1) * ROWS_PER_SCREEN);
-      const features = new Set<string>();
-      for (const row of slice) for (const ch of row) if (FEATURE_NAMES[ch]) features.add(FEATURE_NAMES[ch]);
-      if (getFloorMeta(f).windMultiplier > 0) features.add('Wind');
-      const split = rec.bestSplits[f - 1];
-      out.push({
-        floor: f,
-        name: getFloorMeta(f).name,
-        rows: slice,
-        features: [...features],
-        best: split !== undefined && f > 1 ? `Best arrival ${formatTicks(split)}` : undefined,
-        isNew: towerSource === 'default' && NEW_FLOORS.has(f),
-      });
-    }
-    return out;
-  };
-
-  const runSummaryText = (): string => {
-    const relics = `${tileMap.relicCount}/${tileMap.relicTotal} relics`;
-    return `Floor ${camera.floorNumber} • ${formatTime(elapsedSeconds())} • ${relics}`;
-  };
+  // --- Menus (title / pause / victory / how to play) ---
+  const runSummaryText = (): string =>
+    `Floor ${camera.floorNumber} of ${tileMap.totalScreens} • ${formatTime(elapsedSeconds())}`;
 
   const pauseInfo = () => ({
     muted: sound.muted,
     musicMuted: sound.musicMuted,
-    devTools: DEV_TOOLS_ENABLED,
     floorText: `Floor ${camera.floorNumber}/${tileMap.totalScreens} • ${getFloorMeta(camera.floorNumber).name}`,
     timeText: formatTime(elapsedSeconds()),
-    practice: practiceMode,
   });
 
   const goToTitle = (): void => {
     if (screen === 'playing' || screen === 'paused') persistProgress();
-    if (practiceMode) exitPractice();
     screen = 'title';
     const life = records.lifetime();
     ui.showTitle({
@@ -1072,8 +665,10 @@ async function bootstrap(): Promise<void> {
       presetLabel: `${PHYSICS_PRESETS[runPreset].label} physics`,
       mirror: runMirror,
       floors: tileMap.totalScreens,
-      lifetime: life.wins > 0 || life.jumps > 0 ? `Summits ${life.wins} • Jumps ${life.jumps} • Falls ${life.falls}` : 'Hold to charge. Release to leap. Reach the crown.',
-      devTools: DEV_TOOLS_ENABLED,
+      lifetime:
+        life.wins > 0 || life.jumps > 0
+          ? `Summits ${life.wins} • Jumps ${life.jumps} • Falls ${life.falls}`
+          : 'Hold to charge. Release to leap. Reach the crown.',
       towerName: baseDef.name,
     });
   };
@@ -1091,9 +686,12 @@ async function bootstrap(): Promise<void> {
 
   const startFromTitle = (): void => {
     ui.hideAll();
+    if (sim.ticks === 0) {
+      resetRun();
+      return;
+    }
     screen = 'playing';
     input.blockUntilReleased('jump');
-    showBanner(`FLOOR ${camera.floorNumber}`, getFloorMeta(camera.floorNumber).name, 2.2);
   };
 
   const ui = new GameUI({
@@ -1102,31 +700,17 @@ async function bootstrap(): Promise<void> {
       ui.hideAll();
       resetRun();
     },
-    onPractice: (floor) => enterPractice(floor),
-    onFloorSelect: (backTo) => ui.showFloorSelect(floorPreviews(), backTo),
     onSettings: () => settingsMenu.open(),
     onLeaderboard: () => openLeaderboard(),
-    onMultiplayer: () => {
-      ui.hideAll();
-      openMpModal();
-    },
-    onEditor: () => {
-      window.location.search = '?edit';
-    },
-    onDevPanel: () => {
-      resumePlay();
-      devPanel.open();
-    },
+    onMultiplayer: () => openMpModal(),
     onResume: () => resumePlay(),
     onRestartRun: () => {
       ui.hideAll();
-      if (practiceMode) enterPractice(practiceFloor);
-      else resetRun();
+      resetRun();
     },
     onQuitToTitle: () => goToTitle(),
     onSave: () => {
       persistProgress();
-      showBanner('PROGRESS SAVED', '', 1.4);
     },
     onToggleMute: () => {
       sound.toggleMute();
@@ -1142,18 +726,12 @@ async function bootstrap(): Promise<void> {
 
   const touchControls = new TouchControls(input, {
     onMenu: () => {
-      if (screen === 'playing') {
-        openPause();
-      } else if (screen === 'paused') {
-        resumePlay();
-      } else if (screen === 'title') {
-        startFromTitle();
-      }
+      if (screen === 'playing') openPause();
+      else if (screen === 'paused') resumePlay();
+      else if (screen === 'title') startFromTitle();
     },
     onMultiplayer: () => openMpModal(),
-    onDevPanel: () => {
-      if (DEV_TOOLS_ENABLED) devPanel.toggle();
-    },
+    onDevPanel: () => {},
     onEmote: () => {
       const emotes = ['👋', '😂', '😱', '👑'];
       const e = emotes[Math.floor(visualClock * 7) % emotes.length];
@@ -1173,9 +751,7 @@ async function bootstrap(): Promise<void> {
     saveManager.clear();
     screen = 'victory';
     victoryLockUntil = performance.now() + 1200;
-    setVictoryStatus('');
-    const relics = tileMap.relicCount;
-    if (!runCheated && !practiceMode) {
+    if (!runCheated) {
       records.addLifetime({ ticks: sim.ticks });
       victoryPb = runAssisted
         ? null
@@ -1184,7 +760,7 @@ async function bootstrap(): Promise<void> {
             jumps: player.jumps,
             falls: player.falls,
             splits,
-            relics,
+            relics: 0,
           });
       if (victoryPb?.improved && replayValid) {
         try {
@@ -1193,48 +769,39 @@ async function bootstrap(): Promise<void> {
           // ignore quota
         }
       }
-      if (towerSource !== 'default' && !runAssisted && replayValid) {
-        markTowerVerified(currentHash());
-      }
     }
     if (inRace) mp.reportFinish();
-    const pbText = practiceMode
-      ? 'Practice run — not recorded'
-      : victoryPb
-        ? victoryPb.improved
-          ? victoryPb.deltaTicks === null
-            ? 'First clear — new personal best!'
-            : `New personal best! (${formatDelta(victoryPb.deltaTicks)})`
-          : `PB ${formatDelta(victoryPb.deltaTicks ?? 0)}`
-        : runCheated
-          ? 'Dev/cheat run — not recorded'
-          : runAssisted
-            ? 'Assisted run'
-            : '';
+    const pbText = victoryPb
+      ? victoryPb.improved
+        ? victoryPb.deltaTicks === null
+          ? 'First clear — new personal best!'
+          : `New personal best! (${formatDelta(victoryPb.deltaTicks)})`
+        : `PB ${formatDelta(victoryPb.deltaTicks ?? 0)}`
+      : runCheated
+        ? 'Teleport used — not ranked'
+        : runAssisted
+          ? 'Assisted run'
+          : '';
     ui.showVictory({
       time: formatTicks(winTicks),
       jumps: player.jumps,
       falls: player.falls,
-      relics: `${tileMap.relicCount} / ${tileMap.relicTotal}`,
       pbText,
       pbGood: Boolean(victoryPb?.improved),
       status: '',
-      note: records.hasAnyWin() && !runMirror && !practiceMode ? 'Mirror Tower (NG+) unlocked — enable it in Settings' : '',
-      practice: practiceMode,
+      note: records.hasAnyWin() && !runMirror ? 'Mirror Tower (NG+) unlocked — enable it in Settings' : '',
     });
-  };
-
-  const setVictoryStatus = (t: string): void => {
-    ui.setVictoryStatus(t);
   };
 
   const submitScore = async (): Promise<void> => {
     if (!runEligible() || winTicks === null) {
-      setVictoryStatus(practiceMode ? 'Practice runs are not submitted' : runCheated
-        ? 'Cheats/dev tools were used — not eligible'
-        : runAssisted
-          ? 'Assisted run — not eligible for the global board'
-          : 'This run cannot be verified (resumed from an old save or shared wind)');
+      ui.setVictoryStatus(
+        runCheated
+          ? 'Teleport was used — this run is not ranked'
+          : runAssisted
+            ? 'Assisted run — not eligible for the global board'
+            : 'This run cannot be verified (resumed from an old save or shared wind)'
+      );
       return;
     }
     let name = settings.playerName;
@@ -1243,7 +810,7 @@ async function bootstrap(): Promise<void> {
       if (!name) return;
       updateSettings({ playerName: name });
     }
-    setVictoryStatus('Submitting… (the server re-plays your run)');
+    ui.setVictoryStatus('Submitting… (the server re-plays your run)');
     const res = await submitRun({
       name,
       tower: baseDef,
@@ -1252,21 +819,20 @@ async function bootstrap(): Promise<void> {
       inputs: recorder.encode(),
       ticks: winTicks,
     });
-    setVictoryStatus(res.ok ? `Verified! Global rank #${res.rank ?? '?'}` : `Not accepted: ${res.reason ?? 'offline'}`);
+    ui.setVictoryStatus(res.ok ? `Verified! Global rank #${res.rank ?? '?'}` : `Not accepted: ${res.reason ?? 'offline'}`);
   };
 
   const shareCard = async (): Promise<void> => {
-    const cardStatus = await shareVictoryCard({
+    const status = await shareVictoryCard({
       time: formatTicks(winTicks ?? sim.ticks),
       jumps: player.jumps,
       falls: player.falls,
-      relics: `${tileMap.relicCount}/${tileMap.relicTotal}`,
       preset: PHYSICS_PRESETS[runPreset].label,
       mirror: runMirror,
       towerName: baseDef.name,
       pb: Boolean(victoryPb?.improved),
     });
-    setVictoryStatus(cardStatus);
+    ui.setVictoryStatus(status);
   };
 
   const handleVictoryAction = (id: string): void => {
@@ -1274,148 +840,28 @@ async function bootstrap(): Promise<void> {
     sound.play('ui');
     if (id === 'again') {
       ui.hideAll();
-      if (practiceMode) enterPractice(practiceFloor);
-      else resetRun();
+      resetRun();
     } else if (id === 'title') goToTitle();
     else if (id === 'share') void shareCard();
     else if (id === 'submit') void submitScore();
     else if (id === 'board') openLeaderboard();
   };
 
-  // --- Editor painting ---
-  const applyEditorPaint = (clientX: number, clientY: number, erase: boolean): void => {
-    const pt = clientToLogical(clientX, clientY);
-    const worldX = pt.x;
-    const worldY = pt.y + camera.y;
-
-    if (devConfig.editor.brush === 'TP' && !erase) {
-      teleportPlayer(worldX - player.width / 2, worldY - player.height / 2);
-      return;
-    }
-
-    const col = Math.floor(worldX / GAME_CONFIG.TILE_SIZE);
-    const row = Math.floor(worldY / GAME_CONFIG.TILE_SIZE);
-    hoverTile = { col, row };
-
-    if (devConfig.editor.brush === 'PICK' && !erase) {
-      const ch = tileMap.getCharAt(col, row);
-      devConfig.editor.brush = ch as typeof devConfig.editor.brush;
-      saveDevConfig();
-      devPanel.setStatus(`Picked brush: ${ch}`);
-      return;
-    }
-
-    if (devConfig.editor.rectMode) return; // filled on release
-    const brushChar = erase ? '.' : devConfig.editor.brush;
-    setTileRecorded(col, row, brushChar);
-  };
-
-  canvas.addEventListener('contextmenu', (e) => {
-    if (devConfig.editor.tileEditMode) e.preventDefault();
-  });
-
-  canvas.addEventListener('pointerdown', (e) => {
-    const pt = clientToLogical(e.clientX, e.clientY);
-    if (ui.active) return;
-    if (screen === 'playing' && devConfig.editor.tileEditMode && DEV_TOOLS_ENABLED) {
-      e.preventDefault();
-      isPainting = true;
-      paintErase = e.button === 2;
-      if (e.altKey) {
-        const col = Math.floor(pt.x / GAME_CONFIG.TILE_SIZE);
-        const row = Math.floor((pt.y + camera.y) / GAME_CONFIG.TILE_SIZE);
-        devConfig.editor.brush = tileMap.getCharAt(col, row) as typeof devConfig.editor.brush;
-        devPanel.setStatus(`Picked brush: ${devConfig.editor.brush}`);
-        isPainting = false;
-        return;
-      }
-      if (devConfig.editor.rectMode || e.shiftKey) {
-        rectStart = {
-          col: Math.floor(pt.x / GAME_CONFIG.TILE_SIZE),
-          row: Math.floor((pt.y + camera.y) / GAME_CONFIG.TILE_SIZE),
-        };
-      }
-      applyEditorPaint(e.clientX, e.clientY, paintErase);
-    }
-  });
-
-  canvas.addEventListener('pointermove', (e) => {
-    if (!devConfig.editor.tileEditMode || screen !== 'playing') {
-      hoverTile = null;
-      return;
-    }
-    const pt = clientToLogical(e.clientX, e.clientY);
-    hoverTile = {
-      col: Math.floor(pt.x / GAME_CONFIG.TILE_SIZE),
-      row: Math.floor((pt.y + camera.y) / GAME_CONFIG.TILE_SIZE),
-    };
-    if (isPainting && !rectStart) {
-      applyEditorPaint(e.clientX, e.clientY, paintErase);
-    }
-  });
-
-  window.addEventListener('pointerup', () => {
-    if (rectStart && hoverTile && devConfig.editor.tileEditMode) {
-      const ch = paintErase ? '.' : devConfig.editor.brush;
-      if (ch !== 'TP' && ch !== 'PICK') {
-        const c0 = Math.min(rectStart.col, hoverTile.col);
-        const c1 = Math.max(rectStart.col, hoverTile.col);
-        const r0 = Math.min(rectStart.row, hoverTile.row);
-        const r1 = Math.max(rectStart.row, hoverTile.row);
-        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) setTileRecorded(c, r, ch);
-      }
-    }
-    rectStart = null;
-    if (isPainting) endStroke();
-    isPainting = false;
-  });
-
-  const inviteRoom = params.get('room');
+  const inviteRoom = new URLSearchParams(window.location.search).get('room');
   if (inviteRoom) {
     mpCodeInput.value = inviteRoom.toUpperCase();
     mpStatus.textContent = 'Invite detected! Enter your name and click Join Room.';
     openMpModal();
   }
-  if (DEV_TOOLS_ENABLED && params.has('dev')) {
-    devPanel.open();
-  }
-  if (EDIT_MODE_REQUESTED) {
-    devConfig.editor.tileEditMode = true;
-    screen = 'playing';
-    devPanel.open('levels');
-  }
-  if (towerSource === 'shared') {
-    showBanner(`SHARED TOWER: ${baseDef.name.toUpperCase()}`, `${tileMap.totalScreens} floors`, 3.5);
-  }
 
-  const anyModalOpen = (): boolean =>
-    settingsMenu.isOpen || leaderboardModal.isOpen || devPanel.isOpen;
+  const anyModalOpen = (): boolean => settingsMenu.isOpen || leaderboardModal.isOpen;
 
-  // --- Keyboard / gamepad menu dispatcher ---
+  // --- Keyboard / gamepad dispatcher ---
   const handleMenuCode = (code: string, e?: KeyboardEvent): void => {
     const inField =
       e?.target instanceof HTMLInputElement ||
       e?.target instanceof HTMLTextAreaElement;
 
-    if (DEV_TOOLS_ENABLED && !inField && (code === 'Backquote' || code === 'F2')) {
-      e?.preventDefault();
-      devPanel.toggle();
-      return;
-    }
-
-    if (devPanel.isOpen) {
-      if (code === 'Escape') devPanel.close();
-      // Editor shortcuts
-      if (e && (e.ctrlKey || e.metaKey) && code === 'KeyZ') {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-      } else if (e && (e.ctrlKey || e.metaKey) && code === 'KeyY') {
-        e.preventDefault();
-        redo();
-      }
-      return;
-    }
     if (settingsMenu.isOpen || leaderboardModal.isOpen) {
       if (code === 'Escape' && leaderboardModal.isOpen) leaderboardModal.close();
       return;
@@ -1428,30 +874,14 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    if (screen === 'playing' && devConfig.editor.tileEditMode && e && (e.ctrlKey || e.metaKey)) {
-      if (code === 'KeyZ') {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-        return;
-      }
-      if (code === 'KeyY') {
-        e.preventDefault();
-        redo();
-        return;
-      }
-    }
-
     if (screen === 'playing' && code === 'Escape') {
       openPause();
       return;
     }
-
     if (screen === 'teleport' && code === 'Escape') {
       closeTeleportModal();
       return;
     }
-
     if (screen === 'multiplayer' && code === 'Escape') {
       closeMpModal();
       return;
@@ -1459,17 +889,12 @@ async function bootstrap(): Promise<void> {
 
     if (screen === 'playing' && !inField) {
       if (mp.isConnected && /^Digit[1-4]$/.test(code)) {
-        const e2 = ['👋', '😂', '😱', '👑'][Number(code.slice(5)) - 1];
-        mp.sendEmote(e2);
-        localEmote = { text: e2, until: visualClock + 2.5 };
+        const em = ['👋', '😂', '😱', '👑'][Number(code.slice(5)) - 1];
+        mp.sendEmote(em);
+        localEmote = { text: em, until: visualClock + 2.5 };
         return;
       }
-      if (DEV_TOOLS_ENABLED && e) {
-        const trigger = cheats.handleKey(e.key);
-        if (trigger === 'teleport') openTeleportModal();
-        else if (trigger === 'open_dev') devPanel.open();
-        else if (trigger) markCheated();
-      }
+      if (e && cheats.handleKey(e.key) === 'teleport' && !inRace) openTeleportModal();
       return;
     }
 
@@ -1485,7 +910,6 @@ async function bootstrap(): Promise<void> {
       if (code === 'KeyP') openMpModal();
       else if (code === 'KeyO') settingsMenu.open();
       else if (code === 'KeyL') openLeaderboard();
-      else if (code === 'KeyF') ui.showFloorSelect(floorPreviews(), 'title');
     }
   };
 
@@ -1494,7 +918,7 @@ async function bootstrap(): Promise<void> {
     handleMenuCode(e.code, e);
   });
 
-  // --- Event effects: sound, particles, haptics, saves, banners ---
+  // --- Event effects: sound, particles, haptics, saves ---
   const handleSimEvents = (ev: SimEvents): void => {
     for (const pe of ev.player) {
       switch (pe.type) {
@@ -1554,29 +978,6 @@ async function bootstrap(): Promise<void> {
           break;
       }
     }
-    if (ev.decoy) sound.play('decoy');
-    if (ev.crumble) {
-      sound.play('crumble');
-      particles.emit('debris', player.x + 8, player.y + player.height, { count: 6 });
-    }
-    if (ev.secret) {
-      sound.play('secret');
-      showBanner('HIDDEN PATH DISCOVERED!', 'An illusory wall gives way...', 2.2);
-    }
-    if (ev.relic) {
-      sound.play('relic');
-      haptics.pulse('relic');
-      particles.emit('relic', player.x + 8, player.y + 8, { count: 16 });
-      showBanner('RELIC FOUND!', `${tileMap.relicCount} / ${tileMap.relicTotal} relics`, 2);
-      persistProgress();
-    }
-    if (ev.warp) {
-      camera.follow(player.centerY);
-      lastAnnouncedFloor = camera.floorNumber;
-      sound.play('secret');
-      showBanner('SECRET PASSAGE FOUND!', ev.warp.label, 3.2);
-      persistProgress();
-    }
   };
 
   // --- Main Fixed-Step Update ---
@@ -1616,13 +1017,8 @@ async function bootstrap(): Promise<void> {
 
     sound.updateMusic(dt, camera.floorNumber, screen === 'playing');
 
-    if (screen === 'title') {
-      sound.setChargeTone(null);
-      return;
-    }
-
     if (screen !== 'playing' || anyModalOpen()) {
-      // Input edges are NOT consumed while paused, so a jump released during a menu still launches correctly
+      // Input edges are not consumed while paused, so a jump released during a menu still launches correctly
       sound.setChargeTone(null);
       return;
     }
@@ -1633,8 +1029,6 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    // Run integrity flags
-    if (areGameplayCheatsActive() || isPhysicsModified()) runCheated = true;
     if (settings.assistSpeed < 1 || settings.assistNoSplat || settings.assistToggleCharge) runAssisted = true;
     if (windSystem.usesSharedClock) runSharedWind = true;
 
@@ -1658,23 +1052,14 @@ async function bootstrap(): Promise<void> {
 
     camera.follow(player.centerY);
 
-    if (camera.floorNumber !== lastAnnouncedFloor) {
-      const prevFloor = lastAnnouncedFloor;
-      lastAnnouncedFloor = camera.floorNumber;
-      const meta = getFloorMeta(camera.floorNumber);
-      const fell = camera.floorNumber < prevFloor;
-      let sub = fell ? 'Watch your footing...' : meta.windMultiplier > 0 ? 'Gale Winds Active!' : '';
-      if (!fell && splits[camera.floorNumber - 1] === undefined) {
-        splits[camera.floorNumber - 1] = sim.ticks;
-        const delta = records.splitDelta(currentBoardKey(), camera.floorNumber, sim.ticks);
-        if (delta !== null) sub = `${formatTicks(sim.ticks)}  (${formatDelta(delta)} vs PB)`;
-      }
-      if (practiceMode && !practiceCleared && camera.floorNumber > practiceFloor) {
-        practiceCleared = true;
-        sound.play('secret');
-        sub = `Floor ${practiceFloor} cleared in ${formatTicks(sim.ticks)}!`;
-      }
-      showBanner(`FLOOR ${camera.floorNumber}: ${meta.name.toUpperCase()}`, sub, 2.1);
+    // Announce a floor only the first time it is reached in this run
+    const floor = camera.floorNumber;
+    if (splits[floor - 1] === undefined && floor > 1) {
+      for (let f = 2; f <= floor; f++) if (splits[f - 1] === undefined) splits[f - 1] = sim.ticks;
+      const meta = getFloorMeta(floor);
+      const delta = records.splitDelta(currentBoardKey(), floor, sim.ticks);
+      const sub = delta !== null ? `${formatTicks(sim.ticks)}  (${formatDelta(delta)} vs best)` : meta.windMultiplier > 0 ? 'Watch the wind' : '';
+      showBanner(`FLOOR ${floor} • ${meta.name.toUpperCase()}`, sub, 2.2);
     }
 
     // Periodic safety save (mid-air included) so a refresh never rewinds progress
@@ -1738,67 +1123,23 @@ async function bootstrap(): Promise<void> {
       ctx.closePath();
       ctx.fill();
     }
-
-    if (devConfig.cheats.showHitboxes) {
-      ctx.strokeStyle = '#f6d55c';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(playDef.summit.x, playDef.summit.y, playDef.summit.width, playDef.summit.height);
-
-      ctx.strokeStyle = 'rgba(99, 179, 237, 0.55)';
-      for (const z of windSystem.getZones()) {
-        ctx.strokeRect(z.rect.x, z.rect.y, z.rect.width, z.rect.height);
-      }
-    }
-
-    if (devConfig.editor.tileEditMode && screen === 'playing') {
-      const T = GAME_CONFIG.TILE_SIZE;
-      if (devConfig.editor.showGrid) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-        ctx.lineWidth = 0.5;
-        for (let x = 0; x <= GAME_CONFIG.VIRTUAL_WIDTH; x += T) {
-          ctx.beginPath();
-          ctx.moveTo(x, camera.y);
-          ctx.lineTo(x, camera.y + GAME_CONFIG.VIRTUAL_HEIGHT);
-          ctx.stroke();
-        }
-        for (let y = camera.y; y <= camera.y + GAME_CONFIG.VIRTUAL_HEIGHT; y += T) {
-          ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(GAME_CONFIG.VIRTUAL_WIDTH, y);
-          ctx.stroke();
-        }
-      }
-      if (rectStart && hoverTile) {
-        const c0 = Math.min(rectStart.col, hoverTile.col);
-        const r0 = Math.min(rectStart.row, hoverTile.row);
-        ctx.strokeStyle = '#68d391';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(c0 * T, r0 * T, (Math.abs(hoverTile.col - rectStart.col) + 1) * T, (Math.abs(hoverTile.row - rectStart.row) + 1) * T);
-      } else if (hoverTile) {
-        ctx.strokeStyle = '#f6e05e';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(hoverTile.col * T, hoverTile.row * T, T, T);
-      }
-    }
-
     ctx.restore();
 
-    // HUD stays visible while playing and dims under menus
-    const hudAlpha = screen === 'playing' ? 1 : 0.35;
     if (screen === 'title') {
       mp.renderLeaderboard(ctx, camera.floorNumber, false, null);
       return;
     }
 
+    // --- HUD (dims under menus) ---
     const W = GAME_CONFIG.VIRTUAL_WIDTH;
     const meta = getFloorMeta(camera.floorNumber);
     const hs = hudScale();
     ctx.save();
-    ctx.globalAlpha = hudAlpha;
+    ctx.globalAlpha = screen === 'playing' ? 1 : 0.35;
     ctx.scale(hs, hs);
     const vw = W / hs;
 
-    // --- Floor badge + name (top-left) ---
+    // Floor badge + name (top-left)
     const badgeR = 13;
     const bx = 8 + badgeR;
     const by = 8 + badgeR;
@@ -1827,12 +1168,9 @@ async function bootstrap(): Promise<void> {
     const nameText = meta.name.length > 22 ? `${meta.name.slice(0, 21)}…` : meta.name;
     drawCrispText(ctx, nameText, bx + badgeR + 5, by - 4.5, '#f7fafc');
     ctx.font = '600 7px "Inter", system-ui, sans-serif';
-    const sub = practiceMode
-      ? `PRACTICE • FLOOR ${practiceFloor}`
-      : `FLOOR ${camera.floorNumber} OF ${tileMap.totalScreens}`;
-    drawCrispText(ctx, sub, bx + badgeR + 5, by + 6, practiceMode ? '#90cdf4' : '#f6d55c');
+    drawCrispText(ctx, `FLOOR ${camera.floorNumber} OF ${tileMap.totalScreens}`, bx + badgeR + 5, by + 6, '#f6d55c');
 
-    // --- Timer (top-center) ---
+    // Timer (top-center)
     const cx = vw / 2;
     ctx.fillStyle = 'rgba(8, 11, 20, 0.82)';
     ctx.beginPath();
@@ -1844,12 +1182,11 @@ async function bootstrap(): Promise<void> {
     ctx.font = '700 11px "JetBrains Mono", ui-monospace, monospace';
     drawCrispText(ctx, formatTime(elapsedSeconds()), cx, 18.5, '#f7fafc');
 
-    // --- Stat chips under the timer ---
+    // Stat chips under the timer
     const chips: { text: string; color: string }[] = [
       { text: `▲ ${player.jumps}`, color: '#9ae6b4' },
       { text: `✖ ${player.falls}`, color: '#feb2b2' },
     ];
-    if (tileMap.relicTotal > 0) chips.push({ text: `◆ ${tileMap.relicCount}/${tileMap.relicTotal}`, color: '#d6bcfa' });
     if (windSystem.isInWindZone(player.getBounds())) {
       const ph = windSystem.getPhase();
       chips.push({ text: ph === 'right' ? 'WIND »' : ph === 'left' ? '« WIND' : 'CALM', color: ph === 'calm' ? '#a0aec0' : '#90cdf4' });
@@ -1857,7 +1194,7 @@ async function bootstrap(): Promise<void> {
     if (runPreset === 'classic') chips.push({ text: 'CLASSIC', color: '#fbd38d' });
     if (runMirror) chips.push({ text: 'MIRROR', color: '#81e6d9' });
     if (runAssisted) chips.push({ text: 'ASSIST', color: '#fbd38d' });
-    if (runCheated) chips.push({ text: '⚠ DEV', color: '#fc8181' });
+    if (runCheated) chips.push({ text: 'UNRANKED', color: '#fc8181' });
     ctx.font = '700 7.5px "Inter", system-ui, sans-serif';
     const widths = chips.map((c) => ctx.measureText(c.text).width + 10);
     const totalW = widths.reduce((a, b) => a + b, 0) + (chips.length - 1) * 4;
@@ -1872,7 +1209,7 @@ async function bootstrap(): Promise<void> {
       chipX += widths[i] + 4;
     });
 
-    // --- Tower progress rail (right edge) ---
+    // Tower progress rail (right edge)
     const total = tileMap.totalScreens;
     const railX = vw - 14;
     const railTop = 60;
@@ -1888,7 +1225,6 @@ async function bootstrap(): Promise<void> {
       ctx.fillStyle = f === camera.floorNumber ? '#f6d55c' : reached ? 'rgba(246, 213, 92, 0.45)' : 'rgba(148, 163, 184, 0.25)';
       ctx.fillRect(railX - 2, y + 1, 4, Math.max(1, seg - 2));
     }
-    // crown at the top of the rail
     ctx.fillStyle = '#ecc94b';
     ctx.beginPath();
     ctx.moveTo(railX - 5, railTop - 10);
@@ -1900,7 +1236,6 @@ async function bootstrap(): Promise<void> {
     ctx.lineTo(railX + 5, railTop - 10);
     ctx.closePath();
     ctx.fill();
-    // player marker (continuous height)
     const worldH = tileMap.rows * GAME_CONFIG.TILE_SIZE;
     const progress = 1 - player.centerY / worldH;
     const markerY = railBottom - progress * (railBottom - railTop);
@@ -1911,19 +1246,6 @@ async function bootstrap(): Promise<void> {
     ctx.lineTo(railX - 9, markerY + 3.5);
     ctx.closePath();
     ctx.fill();
-
-    if (devConfig.cheats.showCoords || devConfig.editor.tileEditMode) {
-      const badgeText = devConfig.editor.tileEditMode
-        ? `EDIT [Brush: ${devConfig.editor.brush}${devConfig.editor.rectMode ? ' RECT' : ''}] — Drag paint • Right-click erase • Alt-click pick • Ctrl+Z undo`
-        : `XY:(${Math.round(player.x)}, ${Math.round(player.y)}) V:(${Math.round(player.vx)}, ${Math.round(player.vy)}) ${player.state.toUpperCase()} [${player.currentSurface}]`;
-      ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
-      ctx.beginPath();
-      ctx.roundRect(8, 48, Math.min(vw - 30, 400), 15, 4);
-      ctx.fill();
-      ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
-      drawCrispText(ctx, badgeText, 14, 55.5, '#f6d55c');
-    }
     ctx.restore();
 
     if (screen !== 'playing') {
@@ -1932,13 +1254,12 @@ async function bootstrap(): Promise<void> {
     }
 
     ctx.save();
-    // Floor / Secret discovery banner
+    // Floor banner
     if (bannerTimer > 0) {
       const a = Math.min(1, bannerTimer / 0.5);
-      const slide = Math.min(1, (2.6 - bannerTimer) * 6);
       ctx.globalAlpha = a;
       const bcx = GAME_CONFIG.VIRTUAL_WIDTH / 2;
-      const top = 58 - (1 - Math.max(0, slide)) * 8;
+      const top = 58;
       const h = bannerSubtext ? 38 : 24;
       const grad = ctx.createLinearGradient(bcx - 160, 0, bcx + 160, 0);
       grad.addColorStop(0, 'rgba(9, 13, 22, 0)');
@@ -1950,7 +1271,6 @@ async function bootstrap(): Promise<void> {
       ctx.fillStyle = 'rgba(246, 213, 92, 0.7)';
       ctx.fillRect(bcx - 110, top, 220, 1);
       ctx.fillRect(bcx - 110, top + h - 1, 220, 1);
-
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = '800 11px "Inter", system-ui, sans-serif';
@@ -1959,7 +1279,6 @@ async function bootstrap(): Promise<void> {
         ctx.font = '500 8.5px "Inter", system-ui, sans-serif';
         drawCrispText(ctx, bannerSubtext, bcx, top + 27, '#cbd5e0');
       }
-      ctx.textAlign = 'left';
     }
 
     // Race countdown
@@ -1970,7 +1289,6 @@ async function bootstrap(): Promise<void> {
       ctx.font = '800 40px "Inter", system-ui, sans-serif';
       drawCrispText(ctx, left > 0.05 ? String(Math.ceil(left)) : 'GO!', GAME_CONFIG.VIRTUAL_WIDTH / 2, 170, '#f6d55c');
     }
-
     ctx.restore();
     mp.renderLeaderboard(ctx, camera.floorNumber, false, null);
   };
@@ -1979,8 +1297,16 @@ async function bootstrap(): Promise<void> {
   loop.start();
   if (screen === 'title') goToTitle();
 
-  // Keep total screens in sync for helper modules that read ROWS_PER_SCREEN
-  void ROWS_PER_SCREEN;
+  // Read-only state hook used by automated play-testing
+  (window as unknown as Record<string, unknown>).__crownState = () => ({
+    screen,
+    floor: camera.floorNumber,
+    x: Math.round(player.x),
+    y: Math.round(player.y),
+    state: player.state,
+    jumps: player.jumps,
+    falls: player.falls,
+  });
 }
 
-void bootstrap();
+bootstrap();

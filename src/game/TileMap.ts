@@ -2,6 +2,7 @@ import { BLOCK_PHYSICS, GAME_CONFIG } from '../config/constants';
 import { devConfig } from '../config/devConfig';
 import {
   TILE,
+  type FloorTheme,
   type Rect,
   type SlopeTile,
   type SolidTile,
@@ -49,6 +50,29 @@ export const TILE_TO_CHAR: Readonly<Record<TileType, string>> = {
   [TILE.BELT_RIGHT]: '>',
   [TILE.UPDRAFT]: '^',
   [TILE.RELIC]: 'R',
+};
+
+interface ThemePalette {
+  light: string;
+  mid: string;
+  dark: string;
+  seam: string;
+  rim: string;
+  side: string;
+  detail: string;
+  slopeTop: string;
+  slopeBottom: string;
+}
+
+/** Block skins per floor theme (stone uses the original renderer) */
+const THEME_PALETTES: Readonly<Record<FloorTheme, ThemePalette>> = {
+  stone: { light: '#5f6c82', mid: '#556175', dark: '#313948', seam: 'rgba(13,16,24,0.32)', rim: 'rgba(235,242,255,0.3)', side: 'rgba(0,0,0,0.2)', detail: '#94a3b8', slopeTop: '#64748b', slopeBottom: '#334155' },
+  wood: { light: '#9a6a3c', mid: '#875b31', dark: '#4e3219', seam: 'rgba(40,22,8,0.6)', rim: '#f1c98a', side: 'rgba(30,16,6,0.5)', detail: '#d9c29a', slopeTop: '#9a6a3c', slopeBottom: '#4e3219' },
+  frost: { light: '#7d9cbd', mid: '#6a89aa', dark: '#2b405c', seam: 'rgba(15,30,50,0.45)', rim: '#e4f6ff', side: 'rgba(190,230,255,0.35)', detail: '#bfe6ff', slopeTop: '#9fc4e2', slopeBottom: '#3a5878' },
+  temple: { light: '#bfa577', mid: '#aa925f', dark: '#665233', seam: 'rgba(60,44,20,0.45)', rim: '#7dc46a', side: 'rgba(40,30,10,0.35)', detail: '#4f9a4a', slopeTop: '#bfa577', slopeBottom: '#665233' },
+  brass: { light: '#c99a4a', mid: '#a97c33', dark: '#5c3d12', seam: 'rgba(50,30,6,0.55)', rim: '#ffe3a3', side: 'rgba(40,24,4,0.5)', detail: '#f3d38a', slopeTop: '#c99a4a', slopeBottom: '#5c3d12' },
+  village: { light: '#a07045', mid: '#8a5d36', dark: '#4f331b', seam: 'rgba(40,22,8,0.55)', rim: '#ffd9a0', side: 'rgba(30,16,6,0.45)', detail: '#e8cfa4', slopeTop: '#c0573b', slopeBottom: '#6a2617' },
+  storm: { light: '#5e6a7c', mid: '#4f5a6b', dark: '#232832', seam: 'rgba(10,12,18,0.5)', rim: '#b9d0e6', side: 'rgba(0,0,0,0.3)', detail: '#8fa4bb', slopeTop: '#6f7c90', slopeBottom: '#2b313c' },
 };
 
 export const ROWS_PER_SCREEN = GAME_CONFIG.VIRTUAL_HEIGHT / GAME_CONFIG.TILE_SIZE;
@@ -131,6 +155,8 @@ export class TileMap {
 
   /** Rendering options */
   public highContrast = false;
+  /** Tile skin per screen index (top screen = 0); set from the tower floor metadata */
+  public floorThemes: (FloorTheme | undefined)[] = [];
   public reducedMotion = false;
   private screenCache = new Map<number, { canvas: HTMLCanvasElement; scale: number; hc: boolean }>();
 
@@ -687,6 +713,123 @@ export class TileMap {
     );
   }
 
+  private themeAt(row: number): FloorTheme {
+    return this.floorThemes[Math.floor(row / ROWS_PER_SCREEN)] ?? 'stone';
+  }
+
+  /**
+   * Themed solid blocks: each floor's blocks look like part of its scenery, with a bright
+   * rim on exposed top edges so platforms read clearly against the background.
+   */
+  private drawThemedBlock(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    s: number,
+    col: number,
+    row: number,
+    theme: FloorTheme,
+    n: { hasTop: boolean; hasBottom: boolean; hasLeft: boolean; hasRight: boolean },
+    alpha: number
+  ): void {
+    const P = THEME_PALETTES[theme];
+    const hash = (col * 37 + row * 17) & 7;
+    ctx.save();
+    if (alpha < 1) ctx.globalAlpha = alpha;
+
+    const grad = ctx.createLinearGradient(x, y, x, y + s);
+    grad.addColorStop(0, hash < 4 ? P.light : P.mid);
+    grad.addColorStop(1, P.dark);
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, y, s, s);
+
+    ctx.strokeStyle = P.seam;
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    if (theme === 'wood' || theme === 'village') {
+      // planks with nail heads
+      for (const py of [5.5, 11]) {
+        ctx.moveTo(x, y + py);
+        ctx.lineTo(x + s, y + py);
+      }
+      const jx = x + ((col * 7 + row * 3) % 3) * 5 + 3;
+      ctx.moveTo(jx, y);
+      ctx.lineTo(jx, y + 5.5);
+      ctx.stroke();
+      ctx.fillStyle = P.detail;
+      ctx.fillRect(x + 2, y + 2, 1.2, 1.2);
+      ctx.fillRect(x + s - 3.2, y + 7.5, 1.2, 1.2);
+    } else if (theme === 'brass') {
+      ctx.moveTo(x, y + s / 2);
+      ctx.lineTo(x + s, y + s / 2);
+      ctx.stroke();
+      ctx.fillStyle = P.detail;
+      for (const [rx, ry] of [[3, 3], [s - 4, 3], [3, s - 4], [s - 4, s - 4]]) {
+        ctx.beginPath();
+        ctx.arc(x + rx + 0.5, y + ry + 0.5, 1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // masonry (frost, temple, storm)
+      ctx.moveTo(x, y + s * 0.5);
+      ctx.lineTo(x + s, y + s * 0.5);
+      const midX = row % 2 === 0 ? x + s * 0.5 : x + s * 0.25;
+      ctx.moveTo(midX, y);
+      ctx.lineTo(midX, y + s * 0.5);
+      const lowX = row % 2 === 0 ? x + s * 0.2 : x + s * 0.75;
+      ctx.moveTo(lowX, y + s * 0.5);
+      ctx.lineTo(lowX, y + s);
+      ctx.stroke();
+      if (theme === 'temple' && hash === 3) {
+        ctx.strokeStyle = P.detail;
+        ctx.beginPath();
+        ctx.arc(x + s / 2, y + s * 0.72, 2.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Exposed edges: bright rim on top, dark shade below, soft sides
+    if (!n.hasTop) {
+      ctx.fillStyle = P.rim;
+      ctx.fillRect(x, y, s, theme === 'frost' ? 3 : 2);
+      if (theme === 'temple') {
+        // moss drips
+        ctx.fillStyle = P.detail;
+        ctx.fillRect(x + ((col * 5) % 9) + 1, y + 2, 2, 2 + (hash % 3));
+      }
+      if (theme === 'storm') {
+        ctx.fillStyle = 'rgba(200, 225, 255, 0.35)';
+        ctx.fillRect(x + (hash % 4) * 3, y + 2, 4, 1);
+      }
+    }
+    if (!n.hasLeft) {
+      ctx.fillStyle = P.side;
+      ctx.fillRect(x, y, 1.2, s);
+    }
+    if (!n.hasRight) {
+      ctx.fillStyle = P.side;
+      ctx.fillRect(x + s - 1.2, y, 1.2, s);
+    }
+    if (!n.hasBottom) {
+      ctx.fillStyle = 'rgba(5, 6, 12, 0.5)';
+      ctx.fillRect(x, y + s - 2.4, s, 2.4);
+      if (theme === 'frost') {
+        // icicles
+        ctx.fillStyle = 'rgba(214, 240, 255, 0.85)';
+        const len = 4 + (hash % 3) * 2;
+        ctx.beginPath();
+        ctx.moveTo(x + 2, y + s);
+        ctx.lineTo(x + 4, y + s + len);
+        ctx.lineTo(x + 6, y + s);
+        ctx.moveTo(x + 9, y + s);
+        ctx.lineTo(x + 11, y + s + len * 0.6);
+        ctx.lineTo(x + 13, y + s);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
   private drawBlock(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -701,6 +844,12 @@ export class TileMap {
     const hasBottom = this.hasVisualNeighbor(col, row + 1);
     const hasLeft = this.hasVisualNeighbor(col - 1, row);
     const hasRight = this.hasVisualNeighbor(col + 1, row);
+
+    const theme = this.themeAt(row);
+    if (tile === TILE.SOLID && theme !== 'stone') {
+      this.drawThemedBlock(ctx, x, y, size, col, row, theme, { hasTop, hasBottom, hasLeft, hasRight }, alpha);
+      return;
+    }
 
     const r = tile === TILE.ICE ? 2.5 : 2;
     const radii: [number, number, number, number] = [
@@ -987,8 +1136,9 @@ export class TileMap {
     tile: typeof TILE.SLOPE_RIGHT | typeof TILE.SLOPE_LEFT
   ): void {
     const grad = ctx.createLinearGradient(x, y, x, y + size);
-    grad.addColorStop(0, this.highContrast ? '#94a3b8' : '#64748b');
-    grad.addColorStop(1, '#334155');
+    const P = THEME_PALETTES[this.themeAt(Math.floor(y / GAME_CONFIG.TILE_SIZE))];
+    grad.addColorStop(0, this.highContrast ? '#94a3b8' : P.slopeTop);
+    grad.addColorStop(1, P.slopeBottom);
 
     ctx.save();
     ctx.lineJoin = 'round';

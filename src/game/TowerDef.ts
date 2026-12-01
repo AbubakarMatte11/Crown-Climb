@@ -1,6 +1,8 @@
 import { CHAR_TO_TILE, COLS, ROWS_PER_SCREEN } from './TileMap';
-import { FLOOR_META, SECRET_WARPS, SUMMIT_GOAL, TEST_TOWER_ASCII } from './testTower';
-import type { FloorMeta, Rect, SecretWarpDef } from './types';
+import { DEFAULT_SPAWN_X, FLOOR_META, SECRET_WARPS, SUMMIT_GOAL, TEST_TOWER_ASCII } from './testTower';
+import type { FloorMeta, FloorTheme, Rect, SecretWarpDef } from './types';
+
+const THEMES: ReadonlySet<string> = new Set(['stone', 'wood', 'frost', 'temple', 'brass', 'village', 'storm']);
 
 /** A complete, shareable tower: tiles + floor names/wind + secret warps + crown position */
 export interface TowerDef {
@@ -12,6 +14,8 @@ export interface TowerDef {
   warps: SecretWarpDef[];
   /** Crown pedestal (absolute coords; the top screen starts at y = 0) */
   summit: Rect;
+  /** x of the knight at the start of floor 1 */
+  spawnX: number;
 }
 
 const MAX_SCREENS = 60;
@@ -35,6 +39,7 @@ export function defaultTowerDef(): TowerDef {
     floors: defaultFloors(rows.length / ROWS_PER_SCREEN),
     warps: SECRET_WARPS.map((w) => ({ ...w })),
     summit: { ...SUMMIT_GOAL },
+    spawnX: DEFAULT_SPAWN_X,
   };
 }
 
@@ -63,7 +68,8 @@ export function validateTowerDef(raw: unknown): TowerDef | null {
     const wind = typeof src.windMultiplier === 'number' && Number.isFinite(src.windMultiplier)
       ? Math.max(0, Math.min(2, src.windMultiplier))
       : def.windMultiplier;
-    return { name: cleanText(src.name, 24, def.name), windMultiplier: wind };
+    const theme = typeof src.theme === 'string' && THEMES.has(src.theme) ? (src.theme as FloorTheme) : def.theme;
+    return theme ? { name: cleanText(src.name, 24, def.name), windMultiplier: wind, theme } : { name: cleanText(src.name, 24, def.name), windMultiplier: wind };
   });
   const warps: SecretWarpDef[] = [];
   if (Array.isArray(r.warps)) {
@@ -93,12 +99,13 @@ export function validateTowerDef(raw: unknown): TowerDef | null {
       };
     }
   }
-  return { v: 1, name: cleanText(r.name, 32, 'Custom Tower'), rows: [...rows] as string[], floors, warps, summit };
+  const spawnX = typeof r.spawnX === 'number' && Number.isFinite(r.spawnX) ? Math.max(16, Math.min(448, r.spawnX)) : 232;
+  return { v: 1, name: cleanText(r.name, 32, 'Custom Tower'), rows: [...rows] as string[], floors, warps, summit, spawnX };
 }
 
 /** FNV-1a 32-bit hash of the gameplay-relevant parts of a tower */
 export function towerHash(def: TowerDef): string {
-  const text = JSON.stringify([def.rows, def.floors.map((f) => f.windMultiplier), def.warps, def.summit]);
+  const text = JSON.stringify([def.rows, def.floors.map((f) => f.windMultiplier), def.warps, def.summit, def.spawnX]);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i);
@@ -117,6 +124,7 @@ export function mirrorTowerDef(def: TowerDef): TowerDef {
     rows: def.rows.map((row) => Array.from(row).reverse().map((c) => MIRROR_CHAR[c] ?? c).join('')),
     warps: def.warps.map((w) => ({ ...w, destCol: COLS - 1 - w.destCol })),
     summit: { ...def.summit, x: COLS * 16 - def.summit.x - def.summit.width },
+    spawnX: COLS * 16 - def.spawnX - 16,
   };
 }
 
@@ -145,7 +153,7 @@ async function pipe(bytes: Uint8Array, stream: CompressionStream | Decompression
 }
 
 export async function encodeShareCode(def: TowerDef): Promise<string> {
-  const json = JSON.stringify({ n: def.name, r: def.rows, f: def.floors, w: def.warps, s: def.summit });
+  const json = JSON.stringify({ n: def.name, r: def.rows, f: def.floors, w: def.warps, s: def.summit, x: def.spawnX });
   const bytes = new TextEncoder().encode(json);
   if (typeof CompressionStream === 'undefined') return `u${toBase64Url(bytes)}`;
   return `z${toBase64Url(await pipe(bytes, new CompressionStream('deflate-raw')))}`;
@@ -159,7 +167,7 @@ export async function decodeShareCode(code: string): Promise<TowerDef | null> {
     const bytes = kind === 'z' ? await pipe(raw, new DecompressionStream('deflate-raw')) : raw;
     if (bytes.length > 400_000) return null;
     const o = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
-    return validateTowerDef({ name: o.n, rows: o.r, floors: o.f, warps: o.w, summit: o.s });
+    return validateTowerDef({ name: o.n, rows: o.r, floors: o.f, warps: o.w, summit: o.s, spawnX: o.x });
   } catch {
     return null;
   }

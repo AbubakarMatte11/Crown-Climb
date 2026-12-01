@@ -1,4 +1,4 @@
-/* Crown Climb — DOM menu overlays (title / pause / victory / floors / how-to) */
+/* Crown Climb — DOM menu overlays (title / pause / victory / how-to) */
 
 .gu-root {
   --gu-bg: #0b0f1a;
@@ -143,7 +143,7 @@
 }
 .gu-btn:active { transform: translateY(1px) scale(0.985); }
 .gu-btn:focus { outline: none; }
-.gu-btn:focus-visible, .gu-floor:focus-visible {
+.gu-btn:focus-visible {
   outline: 3px solid var(--gu-gold);
   outline-offset: 3px;
   box-shadow: 0 0 0 6px rgba(246, 213, 92, 0.18), 0 0 24px rgba(246, 213, 92, 0.35);
@@ -159,7 +159,6 @@
   text-overflow: ellipsis;
   max-width: 100%;
 }
-.gu-btn .gu-hint { font-size: 12px; font-weight: 500; opacity: 0.7; }
 
 .gu-primary {
   min-height: 58px;
@@ -231,7 +230,6 @@
 }
 .gu-chip.gu-mono { font-family: var(--gu-mono); }
 .gu-chip.gu-gold { color: var(--gu-gold); border-color: var(--gu-line-strong); background: rgba(246, 213, 92, 0.08); }
-.gu-chip.gu-purple { color: #d6bcfa; border-color: rgba(183, 148, 244, 0.45); background: rgba(183, 148, 244, 0.1); }
 .gu-chip.gu-good { color: var(--gu-good); border-color: rgba(104, 211, 145, 0.45); background: rgba(104, 211, 145, 0.1); }
 .gu-chip.gu-blue { color: #90cdf4; border-color: rgba(99, 179, 237, 0.45); background: rgba(99, 179, 237, 0.1); }
 
@@ -327,7 +325,7 @@
   letter-spacing: 0.02em;
   text-shadow: 0 0 24px rgba(246, 213, 92, 0.45);
 }
-.gu-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; }
+.gu-tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; width: 100%; }
 .gu-tile {
   padding: 10px 6px;
   border-radius: 12px;
@@ -366,8 +364,7 @@
 .gu-confetti i:nth-child(3n) { width: 6px; height: 6px; border-radius: 50%; }
 .gu-confetti i:nth-child(4n) { width: 12px; height: 5px; }
 
-/* ---------- FLOOR SELECT ---------- */
-.gu-floors { max-width: 1180px; gap: 14px; }
+/* ---------- sub-screen top bar ---------- */
 .gu-topbar {
   display: flex;
   align-items: center;
@@ -377,81 +374,6 @@
 .gu-topbar .gu-back { width: auto; min-width: 112px; flex: none; }
 .gu-topbar .gu-ttl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .gu-topbar .gu-ttl p { margin: 0; font-size: 13px; color: var(--gu-muted); }
-.gu-fgrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 14px;
-  width: 100%;
-}
-.gu-floor {
-  appearance: none;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  text-align: left;
-  border-radius: var(--gu-radius);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: linear-gradient(180deg, rgba(26, 34, 58, 0.95), rgba(13, 18, 32, 0.95));
-  color: var(--gu-text);
-  font-family: var(--gu-font);
-  cursor: pointer;
-  overflow: hidden;
-  touch-action: manipulation;
-  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-  animation: gu-rise 0.35s cubic-bezier(0.2, 0.8, 0.25, 1) both;
-  animation-delay: calc(var(--i, 0) * 25ms);
-}
-.gu-floor:hover {
-  transform: translateY(-2px);
-  border-color: var(--gu-line-strong);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 18px rgba(246, 213, 92, 0.15);
-}
-.gu-floor:focus { outline: none; }
-.gu-map {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 30 / 22;
-  border-radius: 9px;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  background: #0b0f1a;
-}
-.gu-map canvas { display: block; width: 100%; height: 100%; }
-.gu-fnum {
-  position: absolute;
-  left: 7px;
-  top: 7px;
-  min-width: 34px;
-  padding: 3px 8px;
-  border-radius: 8px;
-  font: 800 14px/1.2 var(--gu-mono);
-  text-align: center;
-  color: #2a1a00;
-  background: linear-gradient(180deg, #fff0a8, var(--gu-gold-2));
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
-}
-.gu-ribbon {
-  position: absolute;
-  top: 12px;
-  right: -30px;
-  width: 110px;
-  padding: 3px 0;
-  transform: rotate(40deg);
-  text-align: center;
-  font: 900 11px/1.2 var(--gu-font);
-  letter-spacing: 0.16em;
-  color: #2a1a00;
-  background: linear-gradient(90deg, #f6d55c, #fff3b8, #f6d55c);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
-}
-.gu-fname { font-size: 15px; font-weight: 700; line-height: 1.25; }
-.gu-floor .gu-chips { justify-content: flex-start; }
-.gu-floor .gu-chip { font-size: 11px; padding: 3px 8px; }
-.gu-best { font: 600 12px/1.2 var(--gu-mono); color: var(--gu-muted); }
-.gu-best b { color: var(--gu-gold); font-weight: 700; }
-.gu-empty { padding: 30px; text-align: center; color: var(--gu-muted); }
 
 /* ---------- HOW TO ---------- */
 .gu-howto { max-width: 980px; gap: 14px; }
@@ -503,6 +425,7 @@
 .gu-ctrl ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--gu-muted); }
 .gu-ctrl li { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .gu-howto .gu-card { display: flex; flex-direction: column; gap: 18px; }
+.gu-tip { margin: 12px 0 0; font-size: 13px; line-height: 1.6; color: var(--gu-muted); }
 
 /* ---------- animations ---------- */
 @keyframes gu-fade { from { opacity: 0; } to { opacity: 1; } }
@@ -528,14 +451,11 @@
 /* phones portrait / narrow */
 @media (max-width: 520px) {
   .gu-card { padding: 16px; }
-  .gu-fgrid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-  .gu-fname { font-size: 14px; }
   .gu-topbar .gu-back { min-width: 90px; }
   .gu-h2 { font-size: 22px; }
 }
 @media (max-width: 360px) {
   .gu-grid2 { grid-template-columns: 1fr; }
-  .gu-fgrid { grid-template-columns: 1fr 1fr; }
 }
 
 /* short landscape screens (phones ~360px tall) */
@@ -567,13 +487,11 @@
   .gu-tile { padding: 6px 4px; }
   .gu-tile b { font-size: 18px; }
 
-  .gu-fgrid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
   .gu-step svg { height: 56px; }
 }
 @media (max-height: 400px) and (min-width: 560px) {
   .gu-tagline { font-size: 13px; }
   .gu-footer { font-size: 11px; }
-  .gu-btn .gu-hint { display: none; }
 }
 /* victory: two-column wrappers are plain blocks otherwise */
 .gu-vleft, .gu-vright { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }

@@ -13,34 +13,33 @@ Hold jump to charge, release to leap, and climb 14 floors to claim the crown. Th
 
 - **Deterministic physics.** The game runs on a fixed 60 Hz timestep, so jump arcs are the same on 60, 120, 144 and 240 Hz displays. The same simulation code also runs on the server to check leaderboard runs.
 - **Charge jump.** Hold to squat and charge (it releases on its own at full charge). You cannot steer in the air. Walls bounce you back, 45° slopes slide you down, and long falls splat-stun you.
-- **14 floors** across several biomes, with snow, ice and wind, and a summit with the Golden Crown.
+- **14 hand-designed floors** with a steady difficulty curve, across several biomes, ending at a summit with the Golden Crown.
 - **Two physics presets:**
   - **Crown**: the original Crown Climb feel, with snappy, shorter arcs.
   - **Classic**: the genre's classic charge jump, with floatier, longer sideways leaps.
 - **Mirror Tower (NG+).** Unlocks after you reach the summit once.
-- **Relics.** Optional collectibles hidden off the main route.
 - **Settings menu.** Audio sliders, reduced motion, high contrast, HUD size, pixel-perfect scaling, key remapping, touch layout, ghosts, assist options and player name.
 - **Assist options.** Game speed down to 50%, no splat stun, and toggle-to-charge. Assisted runs are marked and kept off leaderboards.
-- **Personal bests.** Split deltas for each floor, best time, jumps, falls and relics for each preset and mode, plus lifetime totals.
+- **Personal bests.** Split deltas for each floor, best time, jumps and falls for each preset and mode, plus lifetime totals.
 - **Victory card.** A shareable 1200×630 image of your summit run.
 
 ### Tiles and blocks
 
 | Char | Block | Behaviour |
 | :--- | :--- | :--- |
-| `#` | Solid | Ordinary wall and floor |
-| `B` | Spring moss | Bounces you upward on landing |
-| `=` | One-way ledge | You can jump up through it and land on top |
-| `C` | Crumble | Breaks shortly after you stand on it, then respawns |
-| `G` / `g` | Gear blocks | Two phases of timed solid blocks that toggle in turn |
-| `<` / `>` | Conveyors | Push you left or right while you stand on them |
-| `^` | Updraft | A column of rising air that lifts you mid-jump |
-| `R` | Relic | Collectible |
-| | Snow / Ice / Wind | Snow cushions falls but you cannot walk in it. Ice keeps your momentum. Wind curves your jump |
+| `#` | Stone | Ordinary wall and floor |
+| `I` | Ice | Slippery: you keep your momentum and slide after landing |
+| `S` | Snow | Cushions falls, but you cannot walk in it |
+| `/` `\` | Slopes | 45° ramps that slide you down |
+| `B` | Slime | Bouncy green slime: landing on it bounces you, and charge-jumping off it launches you much higher |
+| `<` / `>` | Moving belts | Conveyors that carry you left or right while you stand or charge on them |
+| | Wind | Some floors have wind that curves your jumps |
+
+The game is deliberately simple. Earlier experiments (decoy and hidden blocks, portals, relics, one-way ledges, crumble blocks, gear blocks and updrafts) have been removed, along with the level editor, the developer mode/panel and Floor Select.
 
 ### Saving
 
-- Your progress (position, floor, timer, jumps, falls and relics) saves to `localStorage` **every time you land**. Refreshing the page will not undo a fall.
+- Your progress (position, floor, timer, jumps and falls) saves to `localStorage` **every time you land**. Refreshing the page will not undo a fall.
 - Each run stays locked to the physics preset and mirror mode it started with. Changing these in Settings starts a **new run**.
 - Settings (`crown_climb_settings_v1`) and personal records (`crown_climb_records_v1`) are stored apart from the run save.
 
@@ -72,14 +71,9 @@ You can rebind the keyboard keys under **Settings → Controls**. Haptics and au
 - Finished, unassisted runs can go on a global leaderboard served by **Netlify Functions** and stored in **Netlify Blobs**. The server replays each submitted run with the shared simulation code to check it.
 - **Ghosts:** race a translucent replay of your personal best or of the global #1 run (Settings → Ghost).
 
-## Level sharing and editor
+## Teleport (the only cheat)
 
-- **Play a shared tower** by opening the game with `?tower=<code>`. The code holds the whole level.
-- **Level editor:** open the game with `?edit` to go straight into the level maker, then export a `?tower=` link to share.
-
-## Developer tools
-
-The DEV button, the `F2` / `` ` `` config panel, typed cheats, teleport and the console API are hidden on the live site. Add `?dev` to the URL to turn them on for that browser tab. They are always on under `npm run dev`.
+Type `goto` while playing to open a coordinate teleport. Any run that uses it is marked **unranked** and cannot be submitted to the leaderboard.
 
 ---
 
