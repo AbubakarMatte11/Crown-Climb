@@ -15,7 +15,16 @@ export type PlayerState =
 
 export type FacingDirection = -1 | 1;
 
-export type GroundSurface = 'normal' | 'ice' | 'snow';
+export type GroundSurface =
+  | 'normal'
+  | 'ice'
+  | 'snow'
+  | 'spring'
+  | 'belt-left'
+  | 'belt-right'
+  | 'crumble'
+  | 'gear'
+  | 'oneway';
 
 export const TILE = {
   EMPTY: 0,
@@ -32,12 +41,32 @@ export const TILE = {
   HIDDEN: 7,
   /** Secret warp archway to a higher floor */
   WARP: 8,
+  /** Spring moss: bounces you back up on a hard landing */
+  SPRING: 9,
+  /** One-way ledge: solid only when landing from above */
+  ONEWAY: 10,
+  /** Crumble ledge: solid, falls shortly after you stand on it, then re-forms */
+  CRUMBLE: 11,
+  /** Gear block A: solid during the first half of the gear cycle */
+  GEAR_A: 12,
+  /** Gear block B: solid during the second half of the gear cycle */
+  GEAR_B: 13,
+  /** Conveyor belt moving left */
+  BELT_LEFT: 14,
+  /** Conveyor belt moving right */
+  BELT_RIGHT: 15,
+  /** Updraft column (air): pushes you upward while airborne */
+  UPDRAFT: 16,
+  /** Hidden relic collectible (air) */
+  RELIC: 17,
 } as const;
 
 export type TileType = (typeof TILE)[keyof typeof TILE];
 
 export interface SolidTile extends Rect {
   tile: TileType;
+  col: number;
+  row: number;
 }
 
 export interface SlopeTile {
@@ -64,7 +93,22 @@ export interface SecretWarpDef {
   readonly label: string;
 }
 
+export type FloorTheme =
+  | 'stone'
+  | 'wood'
+  | 'frost'
+  | 'temple'
+  | 'brass'
+  | 'village'
+  | 'storm'
+  | 'alpine'
+  | 'cathedral'
+  | 'crystal'
+  | 'garden';
+
 export interface FloorMeta {
   readonly name: string;
   readonly windMultiplier: number;
+  /** Tile skin used to draw this floor's blocks */
+  readonly theme?: FloorTheme;
 }

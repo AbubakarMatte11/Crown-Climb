@@ -1,96 +1,108 @@
-# 👑 Crown Climb
+# Crown Climb
 
-> **A punishing, pixel-art vertical precision platformer inspired by *Jump King* — built 100% from scratch in TypeScript, HTML5 Canvas 2D, and Web Audio API with zero game engines.**
+A pixel-art vertical charge-jump platformer in the spirit of *Jump King*, built from scratch in TypeScript, HTML5 Canvas 2D and the Web Audio API. No game engine.
 
-### 🎮 [Play Live in Your Browser → https://danish-crown-climb.netlify.app/](https://danish-crown-climb.netlify.app/)
+**Play:** https://danish-crown-climb.netlify.app/
+**Source:** https://github.com/AbubakarMatte11/Crown-Climb
 
-No downloads, no plugins — just open the link, hold `Space` to charge your leap, and climb five unforgiving floors to claim the crown.
-
----
-
-## ✨ Features
-
-- **Zero-Engine Custom Physics:** Locked **60Hz fixed-timestep accumulator loop** so jump arcs behave identically on 60Hz, 120Hz, 144Hz, and 240Hz monitors.
-- **Authentic Charge-Jump Mechanics:** Hold Jump to squat and charge (auto-releases at max charge), with **zero mid-air steering**, crisp **wall bounces**, **45° slope sliding**, and **fall splat stun**.
-- **5 Distinct Vertical Floors & Biomes:**
-  1. **Floor 1 — Stone Dungeon:** Flickering torches, stone arches, and deep **Snow** pads that cushion falls (you cannot walk in snow — only aim and leap out).
-  2. **Floor 2 — Mossy Cavern:** Hanging vines, wall-bounce shafts, and 45° slope pyramids.
-  3. **Floor 3 — Frost Ridge:** Slippery **Ice** ledges that preserve landing momentum and keep you sliding while charging.
-  4. **Floor 4 — Stormwall Pass:** A 4-phase alternating **Wind** cycle (`Left → Right → Calm → Right → Left → Calm`) that curves your jump mid-air.
-  5. **Floor 5 — Starlit Summit:** Twinkling night sky, moonlit slopes, and the Golden Crown.
-- **Procedural Pixel Sprites & Web Audio Synth:** Custom 8-frame `24×24` knight spritesheet and retro 8-bit sound effects synthesized natively via `AudioContext`.
-- **Unforgiving Autosave:** Progress (`x, y`, screen index, timer, jumps, and falls) auto-saves to `localStorage` on every landing — refreshing the tab won't undo a fall.
-- **Full Pause Menu:** Press `Esc` anytime to pause the timer, toggle SFX, save manually, reset your run, or return to the title screen.
+Hold jump to charge, release to leap, and climb 10 floors to claim the crown. There is no air control, so every fall is yours to keep.
 
 ---
 
-## 🕹️ Controls
+## Features
 
-| Key | Action |
+- **Deterministic physics.** The game runs on a fixed 60 Hz timestep, so jump arcs are the same on 60, 120, 144 and 240 Hz displays. The same simulation code also runs on the server to check leaderboard runs.
+- **Charge jump.** Hold to squat and charge (it releases on its own at full charge). You cannot steer in the air. Walls bounce you back, 45° slopes slide you down, and long falls splat-stun you.
+- **10 hand-built floors**, each a themed scene where the platforms are part of the scenery: Wrecked Galleon, Frozen Bastion, Sunken Temple, Clockwork Tower, Cliffside Village, Storm Bridge, Snowcap Pass, Bell Cathedral, Crystal Caverns and Sky Gardens (the crown). Difficulty rises steadily and each floor introduces one idea. Design notes: [docs/research](docs/research).
+- **Two physics presets:**
+  - **Crown**: the original Crown Climb feel, with snappy, shorter arcs.
+  - **Classic**: the genre's classic charge jump, with floatier, longer sideways leaps.
+- **Mirror Tower (NG+).** Unlocks after you reach the summit once.
+- **Settings menu.** Audio sliders, reduced motion, high contrast, HUD size, pixel-perfect scaling, key remapping, touch layout, ghosts, assist options and player name.
+- **Assist options.** Game speed down to 50%, no splat stun, and toggle-to-charge. Assisted runs are marked and kept off leaderboards.
+- **Personal bests.** Split deltas for each floor, best time, jumps and falls for each preset and mode, plus lifetime totals.
+- **Victory card.** A shareable 1200×630 image of your summit run.
+
+### Tiles and blocks
+
+| Char | Block | Behaviour |
+| :--- | :--- | :--- |
+| `#` | Stone | Ordinary wall and floor |
+| `I` | Ice | Slippery: you keep your momentum and slide after landing |
+| `S` | Snow | Cushions falls, but you cannot walk in it |
+| `/` `\` | Slopes | 45° ramps that slide you down |
+| `B` | Slime | Bouncy green slime: landing on it bounces you, and charge-jumping off it launches you much higher |
+| `<` / `>` | Moving belts | Conveyors that carry you left or right while you stand or charge on them |
+| | Wind | Some floors have wind that curves your jumps |
+
+The game is deliberately simple. Earlier experiments (decoy and hidden blocks, portals, relics, one-way ledges, crumble blocks, gear blocks and updrafts) have been removed, along with the level editor, the developer mode/panel and Floor Select.
+
+### Saving
+
+- Your progress (position, floor, timer, jumps and falls) saves to `localStorage` **every time you land, every 2 seconds and when the tab closes**. Refreshing the page will not undo a fall.
+- Each run stays locked to the physics preset and mirror mode it started with. Changing these in Settings starts a **new run**.
+- Settings (`crown_climb_settings_v1`) and personal records (`crown_climb_records_v1`) are stored apart from the run save.
+
+---
+
+## Controls
+
+| Input | Action |
 | :--- | :--- |
-| `A` / `D` or `←` / `→` | Walk left / right (or aim while charging / standing in snow) |
-| `Space` / `W` / `↑` | Hold to charge jump, release to leap (auto-releases at 100%) |
-| `Esc` | Open Pause Menu (Resume, Sound Toggle, Save, Reset Run, Title) |
+| `A` / `D` or `←` / `→` | Walk, or aim while charging |
+| `Space` / `W` / `↑` | Hold to charge, release to jump |
+| `Esc` | Pause menu (resume, settings, save, reset run, title) |
+| **Gamepad** | Left stick or D-pad to move. Bottom face button (A / Cross) to charge and jump. Start to pause |
+| **Touch: buttons** | On-screen left, right and jump buttons. Size, opacity and left-handed layout are adjustable |
+| **Touch: drag** | Press and drag to aim and charge, then let go to jump |
 
-<details>
-<summary><strong>🧪 Secret Testing / Cheat Codes</strong></summary>
-
-While playing, type either code directly on your keyboard:
-- `goto` — Opens the in-game Teleport modal (enter exact `x, y` coordinates or a floor shortcut like `f1`–`f5`).
-- `coords` — Toggles live `(X, Y)` player coordinates in the HUD.
-
-</details>
+You can rebind the keyboard keys under **Settings → Controls**. Haptics and auto-fullscreen are optional on touch devices.
 
 ---
 
-## 🏗️ Architecture
+## Multiplayer
 
-```text
-src/
-├── main.ts                       # Game screens (Title, Playing, Paused, Teleport, Victory)
-├── config/
-│   └── constants.ts              # Single source of truth for resolution, physics & biome tuning
-├── engine/
-│   ├── GameLoop.ts               # 60Hz fixed-timestep accumulator loop
-│   ├── InputManager.ts           # Action-mapped keyboard state + blur/scroll protection
-│   ├── SoundManager.ts           # Procedural Web Audio API synthesizer
-│   ├── SpriteSheet.ts            # Frame slicing & horizontal flipping
-│   ├── Animator.ts               # Clip-based animation state timer
-│   └── SaveManager.ts            # Versioned, validated localStorage persistence
-└── game/
-    ├── Player.ts                 # 6-state FSM + axis-separated AABB & 45° slope physics
-    ├── TileMap.ts                # Grid queries, surface types & viewport-culled rendering
-    ├── WindSystem.ts             # 4-phase alternating wind forces & animated wind streaks
-    ├── SceneryRenderer.ts        # Per-floor procedural pixel backgrounds
-    ├── Camera.ts                 # Instant screen-by-screen vertical snapping
-    ├── PauseMenu.ts              # Keyboard-navigable pause overlay
-    ├── CheatManager.ts           # Secret key buffer & coordinate parser
-    ├── createKnightSpriteSheet.ts# Procedural 8-frame 24×24 knight strip
-    └── testTower.ts              # 5-screen (110×30) vertical tower layout
+- **Rooms.** Host a room and share its code, or join a friend's room. Connections are peer-to-peer over WebRTC (PeerJS).
+- **Races.** Everyone starts together on the same tower and preset. The first player to the crown wins.
+- **Emotes.** Send quick emotes that appear above your knight.
 
-🛠️ Tech Stack
-Language: TypeScript (strict mode)
+## Global leaderboard and ghosts
 
-Rendering: Native HTML5 <canvas> 2D API (480×352 virtual resolution, pixel-perfect scaling)
+- Finished, unassisted runs can go on a global leaderboard served by **Netlify Functions** and stored in **Netlify Blobs**. The server replays each submitted run with the shared simulation code to check it.
+- **Ghosts:** race a translucent replay of your personal best or of the global #1 run (Settings → Ghost).
 
-Audio: Native Web Audio API
+## Teleport (the only cheat)
 
-Build & Dev Server: Vite
+Type `goto` while playing to open a coordinate teleport. Any run that uses it is marked **unranked** and cannot be submitted to the leaderboard.
 
-Hosting: Netlify
+---
 
-💻 Run Locally
-Bash
-# 1. Clone the repository
-git clone [https://github.com/YOUR_USERNAME/YOUR_REPO.git](https://github.com/YOUR_USERNAME/YOUR_REPO.git)
-cd YOUR_REPO
+## Run locally
 
-# 2. Install dependencies
+```bash
+git clone https://github.com/AbubakarMatte11/Crown-Climb.git
+cd Crown-Climb
 npm install
 
-# 3. Start the local dev server (http://localhost:5173)
-npm run dev
+npm run dev      # Vite dev server at http://localhost:5173
+npm run build    # Type-check and build the production bundle into dist/
+npm test         # Run the test suite
+npm run verify   # Run the full check (types, tests, build)
+```
 
-# 4. Build and preview the production bundle
-npm run build
-npm run preview
+To test the leaderboard functions locally, use the Netlify CLI (`npx netlify dev`).
+
+## CI and deploy
+
+- **GitHub Actions** (`.github/workflows/deploy.yml`) runs `npm ci`, `npm run build` and `npm test` on Node 22 for every push and pull request.
+- **Netlify** hosts the live site and the serverless functions.
+- A GitHub Pages deploy is also available, but it only runs when triggered by hand (`workflow_dispatch`).
+
+## Tech stack
+
+- TypeScript in strict mode
+- HTML5 `<canvas>` 2D rendering (480×352 virtual resolution, with optional pixel-perfect integer scaling)
+- Web Audio API for synthesized sound
+- PeerJS for multiplayer
+- Vite for the dev server and builds
+- Netlify for hosting, Functions and Blobs
