@@ -48,7 +48,7 @@ export class CheatManager {
       };
     }
 
-    const parts = trimmed.split(/[\s,]+/).map(Number);
+    const parts = trimmed.split(/[\s,]+/).filter(Boolean).map(Number);
     if (parts.length !== 2 || parts.some((n) => Number.isNaN(n))) {
       return null;
     }

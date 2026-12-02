@@ -63,6 +63,10 @@ export interface PlayerSnapshot {
   apexY: number;
   jumps: number;
   falls: number;
+  /** Input buffers that affect physics (must survive save/restore for replays to match) */
+  bufferedDir?: number;
+  bufferedDirAge?: number;
+  airJumpBuffered?: boolean;
 }
 
 const PLAYER_STATES: ReadonlySet<string> = new Set(['idle', 'walking', 'charging', 'airborne', 'sliding', 'splat']);
@@ -173,6 +177,10 @@ export class Player {
     this.apexY = startY;
     this.stepTimer = 0;
     this.landSquash = 0;
+    this.bufferedDir = 0;
+    this.bufferedDirAge = 99;
+    this.airJumpBuffered = false;
+    this.jumpHeldNow = false;
     this.events.length = 0;
   }
 
@@ -209,6 +217,9 @@ export class Player {
       apexY: this.apexY,
       jumps: this.jumps,
       falls: this.falls,
+      bufferedDir: this.bufferedDir,
+      bufferedDirAge: this.bufferedDirAge,
+      airJumpBuffered: this.airJumpBuffered,
     };
   }
 
@@ -232,6 +243,9 @@ export class Player {
     this.apexY = num(s.apexY, this.y);
     this.jumps = Math.max(0, Math.floor(num(s.jumps, 0)));
     this.falls = Math.max(0, Math.floor(num(s.falls, 0)));
+    this.bufferedDir = s.bufferedDir === -1 || s.bufferedDir === 1 ? s.bufferedDir : 0;
+    this.bufferedDirAge = Math.max(0, Math.min(99, Math.floor(num(s.bufferedDirAge, 99))));
+    this.airJumpBuffered = Boolean(s.airJumpBuffered);
   }
 
   public get centerY(): number {

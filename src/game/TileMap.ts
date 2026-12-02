@@ -72,6 +72,10 @@ const THEME_PALETTES: Readonly<Record<FloorTheme, ThemePalette>> = {
   temple: { light: '#bfa577', mid: '#aa925f', dark: '#665233', seam: 'rgba(60,44,20,0.45)', rim: '#7dc46a', side: 'rgba(40,30,10,0.35)', detail: '#4f9a4a', slopeTop: '#bfa577', slopeBottom: '#665233' },
   brass: { light: '#c99a4a', mid: '#a97c33', dark: '#5c3d12', seam: 'rgba(50,30,6,0.55)', rim: '#ffe3a3', side: 'rgba(40,24,4,0.5)', detail: '#f3d38a', slopeTop: '#c99a4a', slopeBottom: '#5c3d12' },
   village: { light: '#a07045', mid: '#8a5d36', dark: '#4f331b', seam: 'rgba(40,22,8,0.55)', rim: '#ffd9a0', side: 'rgba(30,16,6,0.45)', detail: '#e8cfa4', slopeTop: '#c0573b', slopeBottom: '#6a2617' },
+  alpine: { light: '#8b939e', mid: '#767e8a', dark: '#3a404a', seam: 'rgba(20,24,30,0.45)', rim: '#ffffff', side: 'rgba(220,235,255,0.3)', detail: '#c9d6e3', slopeTop: '#9aa3ae', slopeBottom: '#3a404a' },
+  cathedral: { light: '#5b5170', mid: '#4b4260', dark: '#231d33', seam: 'rgba(12,8,20,0.5)', rim: '#f2c86b', side: 'rgba(242,200,107,0.25)', detail: '#c9a95a', slopeTop: '#6a5f82', slopeBottom: '#231d33' },
+  crystal: { light: '#4a3a66', mid: '#3c2f56', dark: '#1a1229', seam: 'rgba(8,4,16,0.5)', rim: '#7ef2ff', side: 'rgba(126,242,255,0.25)', detail: '#b48cff', slopeTop: '#5a4880', slopeBottom: '#1a1229' },
+  garden: { light: '#e9e2d0', mid: '#d6cdb6', dark: '#9c907a', seam: 'rgba(90,80,60,0.35)', rim: '#7ccf5a', side: 'rgba(60,50,30,0.25)', detail: '#4f9a3e', slopeTop: '#e9e2d0', slopeBottom: '#9c907a' },
   storm: { light: '#5e6a7c', mid: '#4f5a6b', dark: '#232832', seam: 'rgba(10,12,18,0.5)', rim: '#b9d0e6', side: 'rgba(0,0,0,0.3)', detail: '#8fa4bb', slopeTop: '#6f7c90', slopeBottom: '#2b313c' },
 };
 
@@ -673,7 +677,18 @@ export class TileMap {
     lctx.clearRect(0, screenIdx * GAME_CONFIG.VIRTUAL_HEIGHT, GAME_CONFIG.VIRTUAL_WIDTH, GAME_CONFIG.VIRTUAL_HEIGHT);
     lctx.imageSmoothingEnabled = true;
     for (let row = screenIdx * ROWS_PER_SCREEN; row < (screenIdx + 1) * ROWS_PER_SCREEN; row++) {
-      for (let col = 0; col < this.cols; col++) this.drawStaticTile(lctx, col, row);
+      for (let col = 0; col < this.cols; col++) {
+        this.drawStaticTile(lctx, col, row);
+        // Openings in a floor's bottom row are drawn as dark pits so drops read clearly
+        if (row % ROWS_PER_SCREEN === ROWS_PER_SCREEN - 1 && this.grid[row][col] === TILE.EMPTY) {
+          const T = GAME_CONFIG.TILE_SIZE;
+          const pit = lctx.createLinearGradient(0, row * T, 0, row * T + T);
+          pit.addColorStop(0, 'rgba(6, 8, 14, 0.35)');
+          pit.addColorStop(1, 'rgba(6, 8, 14, 0.92)');
+          lctx.fillStyle = pit;
+          lctx.fillRect(col * T, row * T, T, T);
+        }
+      }
     }
     this.screenCache.set(screenIdx, { canvas, scale, hc: this.highContrast });
     // Keep the cache small (current screen and its neighbours)
@@ -792,8 +807,8 @@ export class TileMap {
     if (!n.hasTop) {
       ctx.fillStyle = P.rim;
       ctx.fillRect(x, y, s, theme === 'frost' ? 3 : 2);
-      if (theme === 'temple') {
-        // moss drips
+      if (theme === 'temple' || theme === 'garden') {
+        // moss drips / grass tufts
         ctx.fillStyle = P.detail;
         ctx.fillRect(x + ((col * 5) % 9) + 1, y + 2, 2, 2 + (hash % 3));
       }

@@ -26,3 +26,8 @@ dist-ssr
 # Local caches / Netlify CLI
 .cache
 .netlify
+
+# Local secrets (Netlify dev / TURN keys)
+.env
+.env.*
+!.env.example

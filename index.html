@@ -4,55 +4,103 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Crown Climb</title>
+    <meta
+      name="description"
+      content="Crown Climb: a punishing charge-jump climbing game. Hold to charge, release to leap, and climb ten floors to the crown. Play solo or race friends."
     />
     <meta name="theme-color" content="#0d0f14" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <title>Crown Climb</title>
-    <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="Crown Climb" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="description" content="Crown Climb: a punishing charge-jump climbing game. Hold to charge, release to leap, reach the crown." />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Crown Climb" />
+    <meta
+      property="og:description"
+      content="Hold to charge, release to leap. Climb ten floors to the crown, then race your friends."
+    />
+    <meta name="twitter:card" content="summary" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <link
       rel="icon"
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%231a1f2c'/%3E%3Cpath d='M2 12h12V6l-3 2-3-4-3 4-3-2z' fill='%23ecc94b'/%3E%3C/svg%3E"
     />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700;800&display=swap"
+    />
   </head>
   <body>
-    <canvas id="game-canvas"></canvas>
+    <noscript>
+      <p style="color: #e2e8f0; font: 16px/1.5 system-ui, sans-serif; padding: 24px; text-align: center">
+        Crown Climb needs JavaScript to run. Please enable it and reload the page.
+      </p>
+    </noscript>
 
-    <!-- Teleport Modal -->
-    <div id="teleport-modal" class="modal hidden" role="dialog" aria-modal="true">
-      <form id="teleport-form" class="modal-card">
-        <h2>TELEPORT</h2>
+    <canvas id="game-canvas" aria-label="Crown Climb game" role="img"></canvas>
+
+    <!-- Teleport Modal (opened by typing "goto" while playing) -->
+    <div
+      id="teleport-modal"
+      class="modal hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="teleport-title"
+      aria-describedby="teleport-hint"
+    >
+      <form id="teleport-form" class="modal-card" autocomplete="off" novalidate>
+        <h2 id="teleport-title">TELEPORT</h2>
         <p id="teleport-hint"></p>
         <input
           id="teleport-input"
           type="text"
+          aria-label="Destination: x, y coordinates, a floor like f4, or summit"
           autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          enterkeyhint="go"
           placeholder="e.g. 232, 420 or f4"
         />
         <div class="modal-actions">
           <button type="submit">Warp</button>
-          <button type="button" id="teleport-cancel">Cancel (Esc)</button>
+          <button type="button" id="teleport-cancel" aria-keyshortcuts="Escape">Cancel (Esc)</button>
         </div>
       </form>
     </div>
 
     <!-- Multiplayer Modal -->
-    <div id="mp-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div
+      id="mp-modal"
+      class="modal hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="mp-title"
+      aria-describedby="mp-status"
+    >
       <div class="modal-card">
-        <h2>LIVE GHOST RACE</h2>
-        <p id="mp-status">Play solo or race friends via room code.</p>
+        <h2 id="mp-title">LIVE GHOST RACE</h2>
+        <p id="mp-status" role="status" aria-live="polite">Play solo or race friends via room code.</p>
 
         <input
           id="mp-name"
           type="text"
           maxlength="12"
+          aria-label="Your name (up to 12 characters)"
+          autocomplete="nickname"
+          autocorrect="off"
+          spellcheck="false"
+          enterkeyhint="next"
           placeholder="Your Name (e.g. Knight)"
         />
 
@@ -65,30 +113,36 @@
         <input
           id="mp-code"
           type="text"
+          maxlength="24"
+          aria-label="Room code"
           autocomplete="off"
+          autocapitalize="characters"
+          autocorrect="off"
+          spellcheck="false"
+          enterkeyhint="join"
           placeholder="Enter Room Code (e.g. CROWN-4821)"
         />
 
         <div class="modal-actions">
           <button type="button" id="mp-join">Join Room</button>
           <button type="button" id="mp-leave" class="hidden">Leave</button>
-          <button type="button" id="mp-close">Close (Esc)</button>
+          <button type="button" id="mp-close" aria-keyshortcuts="Escape">Close (Esc)</button>
         </div>
       </div>
     </div>
 
     <!-- Mobile Touch Controls -->
-    <div class="touch-controls" aria-label="Touch controls">
+    <div class="touch-controls" role="group" aria-label="Touch controls">
       <div class="touch-group touch-group--top">
-        <button type="button" class="touch-btn touch-btn--small" data-ui="mp" aria-label="Multiplayer">MP</button>
-        <button type="button" class="touch-btn touch-btn--small" data-ui="menu" aria-label="Menu">MENU</button>
+        <button type="button" class="touch-btn touch-btn--small" data-ui="mp" tabindex="-1" aria-label="Multiplayer">MP</button>
+        <button type="button" class="touch-btn touch-btn--small" data-ui="menu" tabindex="-1" aria-label="Menu">MENU</button>
       </div>
       <div class="touch-group touch-group--move">
-        <button type="button" class="touch-btn touch-btn--dir" data-action="left" data-slide aria-label="Move left">&#9664;</button>
-        <button type="button" class="touch-btn touch-btn--dir" data-action="right" data-slide aria-label="Move right">&#9654;</button>
+        <button type="button" class="touch-btn touch-btn--dir" data-action="left" data-slide tabindex="-1" aria-label="Move left">&#9664;</button>
+        <button type="button" class="touch-btn touch-btn--dir" data-action="right" data-slide tabindex="-1" aria-label="Move right">&#9654;</button>
       </div>
       <div class="touch-group touch-group--jump">
-        <button type="button" class="touch-btn touch-btn--jump" data-action="jump" aria-label="Jump (hold to charge)">JUMP</button>
+        <button type="button" class="touch-btn touch-btn--jump" data-action="jump" tabindex="-1" aria-label="Jump (hold to charge)">JUMP</button>
       </div>
     </div>
 

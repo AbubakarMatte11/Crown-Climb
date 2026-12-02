@@ -101,6 +101,9 @@ function sanitizeName(v: unknown, fallback: string): string {
   return v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 12);
 }
 
+/** Keys reserved for menus / focus navigation; never accepted as gameplay bindings (also filters old saves). */
+export const RESERVED_BINDING_CODES: ReadonlySet<string> = new Set(['Escape', 'Backquote', 'F2', 'Tab']);
+
 function sanitizeBindings(v: unknown, fallback: Record<GameAction, string[]>): Record<GameAction, string[]> {
   const out = cloneBindings(fallback);
   if (!v || typeof v !== 'object') return out;
@@ -109,7 +112,10 @@ function sanitizeBindings(v: unknown, fallback: Record<GameAction, string[]>): R
     const list = src[a];
     if (!Array.isArray(list)) continue;
     const codes = list
-      .filter((c): c is string => typeof c === 'string' && c.length > 0 && c.length <= 32)
+      .filter(
+        (c): c is string =>
+          typeof c === 'string' && c.length > 0 && c.length <= 32 && !RESERVED_BINDING_CODES.has(c),
+      )
       .slice(0, 4);
     if (codes.length > 0) out[a] = [...new Set(codes)];
   }

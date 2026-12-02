@@ -5,7 +5,7 @@ A pixel-art vertical charge-jump platformer in the spirit of *Jump King*, built 
 **Play:** https://danish-crown-climb.netlify.app/
 **Source:** https://github.com/AbubakarMatte11/Crown-Climb
 
-Hold jump to charge, release to leap, and climb 14 floors to claim the crown. There is no air control, so every fall is yours to keep.
+Hold jump to charge, release to leap, and climb 10 floors to claim the crown. There is no air control, so every fall is yours to keep.
 
 ---
 
@@ -13,7 +13,7 @@ Hold jump to charge, release to leap, and climb 14 floors to claim the crown. Th
 
 - **Deterministic physics.** The game runs on a fixed 60 Hz timestep, so jump arcs are the same on 60, 120, 144 and 240 Hz displays. The same simulation code also runs on the server to check leaderboard runs.
 - **Charge jump.** Hold to squat and charge (it releases on its own at full charge). You cannot steer in the air. Walls bounce you back, 45° slopes slide you down, and long falls splat-stun you.
-- **14 hand-designed floors** with a steady difficulty curve, across several biomes, ending at a summit with the Golden Crown.
+- **10 hand-built floors**, each a themed scene where the platforms are part of the scenery: Wrecked Galleon, Frozen Bastion, Sunken Temple, Clockwork Tower, Cliffside Village, Storm Bridge, Snowcap Pass, Bell Cathedral, Crystal Caverns and Sky Gardens (the crown). Difficulty rises steadily and each floor introduces one idea. Design notes: [docs/research](docs/research).
 - **Two physics presets:**
   - **Crown**: the original Crown Climb feel, with snappy, shorter arcs.
   - **Classic**: the genre's classic charge jump, with floatier, longer sideways leaps.
@@ -39,7 +39,7 @@ The game is deliberately simple. Earlier experiments (decoy and hidden blocks, p
 
 ### Saving
 
-- Your progress (position, floor, timer, jumps and falls) saves to `localStorage` **every time you land**. Refreshing the page will not undo a fall.
+- Your progress (position, floor, timer, jumps and falls) saves to `localStorage` **every time you land, every 2 seconds and when the tab closes**. Refreshing the page will not undo a fall.
 - Each run stays locked to the physics preset and mirror mode it started with. Changing these in Settings starts a **new run**.
 - Settings (`crown_climb_settings_v1`) and personal records (`crown_climb_records_v1`) are stored apart from the run save.
 

@@ -177,7 +177,19 @@ function drawCrispText(
   ctx.fillText(text, x, y);
 }
 
+/** Older Safari (< 16) lacks roundRect: fall back to plain rectangles */
+function installRoundRectFallback(): void {
+  const proto = CanvasRenderingContext2D.prototype as CanvasRenderingContext2D & { roundRect?: unknown };
+  if (typeof proto.roundRect !== 'function') {
+    (proto as unknown as { roundRect: (x: number, y: number, w: number, h: number) => void }).roundRect =
+      function (this: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+        this.rect(x, y, w, h);
+      };
+  }
+}
+
 function bootstrap(): void {
+  installRoundRectFallback();
   const records = new Records();
   const baseDef: TowerDef = defaultTowerDef();
 
@@ -270,7 +282,9 @@ function bootstrap(): void {
   // --- Ghost (personal best / global #1) ---
   const pbReplayKey = (): string => `crown_climb_pb_replay:${currentBoardKey()}`;
 
+  let ghostToken = 0;
   const setupGhost = async (): Promise<void> => {
+    const token = ++ghostToken;
     ghost = null;
     if (settings.ghost === 'off' || inRace) return;
     let inputs: string | null = null;
@@ -292,26 +306,48 @@ function bootstrap(): void {
         }
       }
     }
-    if (!inputs) return;
-    const g = new GhostRunner(playDef, runMirror, inputs, label, settings.ghost === 'personal' ? '#f6d55c' : '#90cdf4');
-    g.stepTo(sim.ticks);
-    ghost = g;
+    if (!inputs || token !== ghostToken || inRace) return;
+    try {
+      const g = new GhostRunner(playDef, runMirror, inputs, label, settings.ghost === 'personal' ? '#f6d55c' : '#90cdf4');
+      g.stepTo(sim.ticks);
+      ghost = g;
+    } catch {
+      ghost = null;
+    }
   };
 
   const raceGhost = async (replayId: string, name: string): Promise<void> => {
+    const token = ++ghostToken;
     const rep = await fetchReplay(replayId);
+    if (token !== ghostToken || inRace) return;
     if (!rep) {
       showBanner('GHOST UNAVAILABLE', 'Could not download that replay', 2);
       return;
     }
-    const g = new GhostRunner(playDef, runMirror, rep.inputs, name.slice(0, 10), '#90cdf4');
-    g.stepTo(sim.ticks);
-    ghost = g;
-    showBanner('GHOST LOADED', `Racing ${name}`, 2);
+    try {
+      const g = new GhostRunner(playDef, runMirror, rep.inputs, name.slice(0, 10), '#90cdf4');
+      g.stepTo(sim.ticks);
+      ghost = g;
+      showBanner('GHOST LOADED', `Racing ${name}`, 2);
+    } catch {
+      showBanner('GHOST UNAVAILABLE', 'That replay could not be loaded', 2);
+    }
   };
 
   // --- Restore save (full state; saves from an older tower layout are discarded) ---
   const restoreSave = (): void => {
+    try {
+      restoreSaveUnsafe();
+    } catch {
+      saveManager.clear();
+      sim.reset();
+      recorder = new InputRecorder();
+      replayValid = true;
+      splits = [];
+    }
+  };
+
+  const restoreSaveUnsafe = (): void => {
     const saved = saveManager.load();
     if (saved && saved.towerHash === currentHash()) {
       if (saved.preset !== runPreset || saved.mirror !== runMirror) {
@@ -326,7 +362,6 @@ function bootstrap(): void {
       }
       sim.restore(saved.sim);
       player.unstick(tileMap);
-      if (player.state === 'charging') player.state = 'idle';
       const rec = saved.replayValid ? InputRecorder.decode(saved.replay) : null;
       recorder = rec ?? new InputRecorder();
       replayValid = Boolean(rec) && recorder.length === sim.ticks;
@@ -356,6 +391,7 @@ function bootstrap(): void {
     victoryPb = null;
     particles.clear();
     input.resetToggle();
+    input.blockUntilReleased('jump');
     camera.follow(player.centerY);
     showBanner('FLOOR 1', getFloorMeta(1).name, 2.2);
     screen = 'playing';
@@ -488,6 +524,8 @@ function bootstrap(): void {
     mpStatus.textContent = status;
     document.body.classList.toggle('in-room', connected);
     if (!connected) {
+      // The room can drop on its own (host left, room full): leave the race slot cleanly
+      if (inRace) leaveRace();
       mpCopyBtn.classList.add('hidden');
       mpLeaveBtn.classList.add('hidden');
       mpRaceBtn?.classList.add('hidden');
@@ -527,9 +565,20 @@ function bootstrap(): void {
     sim.setModifiers({ mirror: runMirror });
     camera.setTotalScreens(tileMap.totalScreens);
     sim.reset();
+    recorder = new InputRecorder();
+    replayValid = true;
+    runCheated = false;
+    runAssisted = false;
+    runSharedWind = false;
+    splits = [];
+    winTicks = null;
+    victoryPb = null;
+    ghost = null;
     restoreSave();
     camera.follow(player.centerY);
-    showBanner('BACK TO YOUR SOLO RUN', '', 2);
+    if (screen === 'victory') goToTitle();
+    else showBanner('BACK TO YOUR SOLO RUN', '', 2);
+    void setupGhost();
   };
 
   mpHostBtn.addEventListener('click', () => {
@@ -627,8 +676,9 @@ function bootstrap(): void {
     const dest =
       raw === 'summit' || raw === 'top'
         ? {
-            x: playDef.summit.x + playDef.summit.width / 2 - PLAYER_PHYSICS.WIDTH / 2,
-            y: playDef.summit.y + 30,
+            // stand on the pedestal just left of the crown
+            x: playDef.summit.x - PLAYER_PHYSICS.WIDTH - 4,
+            y: playDef.summit.y + playDef.summit.height - PLAYER_PHYSICS.HEIGHT,
           }
         : cheats.parseDestination(teleportInput.value, tileMap.totalScreens);
     if (dest) {
@@ -686,7 +736,7 @@ function bootstrap(): void {
 
   const startFromTitle = (): void => {
     ui.hideAll();
-    if (sim.ticks === 0) {
+    if (sim.ticks === 0 || sim.won) {
       resetRun();
       return;
     }
@@ -731,7 +781,6 @@ function bootstrap(): void {
       else if (screen === 'title') startFromTitle();
     },
     onMultiplayer: () => openMpModal(),
-    onDevPanel: () => {},
     onEmote: () => {
       const emotes = ['👋', '😂', '😱', '👑'];
       const e = emotes[Math.floor(visualClock * 7) % emotes.length];
@@ -751,8 +800,9 @@ function bootstrap(): void {
     saveManager.clear();
     screen = 'victory';
     victoryLockUntil = performance.now() + 1200;
+    const firstWin = !records.hasAnyWin();
     if (!runCheated) {
-      records.addLifetime({ ticks: sim.ticks });
+      records.addLifetime({ ticks: sim.ticks, jumps: player.jumps, falls: player.falls });
       victoryPb = runAssisted
         ? null
         : records.finishRun(currentBoardKey(), {
@@ -789,7 +839,7 @@ function bootstrap(): void {
       pbText,
       pbGood: Boolean(victoryPb?.improved),
       status: '',
-      note: records.hasAnyWin() && !runMirror ? 'Mirror Tower (NG+) unlocked — enable it in Settings' : '',
+      note: firstWin && records.hasAnyWin() ? 'Mirror Tower (NG+) unlocked — enable it in Settings' : '',
     });
   };
 
@@ -819,7 +869,13 @@ function bootstrap(): void {
       inputs: recorder.encode(),
       ticks: winTicks,
     });
-    ui.setVictoryStatus(res.ok ? `Verified! Global rank #${res.rank ?? '?'}` : `Not accepted: ${res.reason ?? 'offline'}`);
+    ui.setVictoryStatus(
+      res.ok
+        ? res.improved === false
+          ? `Verified — your best is still #${res.rank ?? '?'}`
+          : `Verified! Global rank #${res.rank ?? '?'}`
+        : `Not accepted: ${res.reason ?? 'offline'}`
+    );
   };
 
   const shareCard = async (): Promise<void> => {
@@ -986,7 +1042,11 @@ function bootstrap(): void {
     gamepad.poll();
     input.setGamepadHeld(gamepad.held);
     for (const code of gamepad.consumeMenuEdges()) {
-      if (screen !== 'playing' || code === 'Escape') handleMenuCode(code);
+      if (screen === 'playing') {
+        if (code === 'Escape') handleMenuCode(code);
+      } else {
+        handleMenuCode(code === 'GamepadB' ? 'Escape' : code);
+      }
     }
     visualClock += dt;
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
@@ -1030,7 +1090,10 @@ function bootstrap(): void {
     }
 
     if (settings.assistSpeed < 1 || settings.assistNoSplat || settings.assistToggleCharge) runAssisted = true;
-    if (windSystem.usesSharedClock) runSharedWind = true;
+    if (windSystem.usesSharedClock) {
+      runSharedWind = true;
+      replayValid = false;
+    }
 
     input.update();
     recorder.push(packActions((a) => input.isDown(a)));

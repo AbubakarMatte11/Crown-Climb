@@ -1,49 +1,67 @@
-/* Crown Climb service worker: cache-first for static assets, network-first for pages. */
-const VERSION = 'v1';
-const STATIC_CACHE = `crown-climb-static-${VERSION}`;
-const PAGE_CACHE = `crown-climb-pages-${VERSION}`;
-const FONT_CACHE = `crown-climb-fonts-${VERSION}`;
-const KEEP = [STATIC_CACHE, PAGE_CACHE, FONT_CACHE];
-
-const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+/* Crown Climb service worker.
+ * - Navigations / index.html: network-first (a fresh deploy is always picked up; cache is only an offline fallback).
+ * - Hashed build output (/assets/*): cache-first (file names change on every deploy).
+ * - Other same-origin static files (icons, manifest): stale-while-revalidate.
+ * - Never touched: /api/*, /.netlify/*, non-GET requests and every cross-origin request.
+ * Bump VERSION whenever this file's caching behaviour changes; old caches are deleted on activate.
+ */
+const VERSION = 'v3';
+const PREFIX = 'crown-climb-';
+const STATIC_CACHE = `${PREFIX}static-${VERSION}`;
+const PAGE_CACHE = `${PREFIX}pages-${VERSION}`;
+const KEEP = [STATIC_CACHE, PAGE_CACHE];
+const NAV_TIMEOUT_MS = 4000;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(PAGE_CACHE)
-      .then((cache) => cache.addAll(['./']).catch(() => undefined))
+      .then((cache) => cache.add(new Request('./', { cache: 'reload' })).catch(() => undefined))
       .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((k) => k.startsWith('crown-climb-') && !KEEP.includes(k))
-            .map((k) => caches.delete(k))
-        )
-      )
-      .then(() => self.clients.claim())
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((k) => k.startsWith(PREFIX) && !KEEP.includes(k)).map((k) => caches.delete(k)));
+      if (self.registration.navigationPreload) {
+        await self.registration.navigationPreload.enable().catch(() => undefined);
+      }
+      await self.clients.claim();
+    })()
   );
 });
 
-function isStaticAsset(url) {
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') self.skipWaiting();
+});
+
+function isBypassed(url) {
   const p = url.pathname;
-  return (
-    p.includes('/assets/') ||
-    /\/(icon-[\w-]+|apple-touch-icon)\.png$/.test(p) ||
-    p.endsWith('.webmanifest') ||
-    p.endsWith('.svg') ||
-    p.endsWith('.png') ||
-    p.endsWith('.json') ||
-    p.endsWith('.ogg') ||
-    p.endsWith('.mp3') ||
-    p.endsWith('.wav')
-  );
+  return p.startsWith('/api/') || p.includes('/api/') || p.startsWith('/.netlify/');
+}
+
+function isHashedAsset(url) {
+  return url.pathname.includes('/assets/');
+}
+
+function isStaticFile(url) {
+  return /\.(png|svg|ico|webmanifest|woff2?|ogg|mp3|wav)$/i.test(url.pathname);
+}
+
+const MAX_STATIC_ENTRIES = 40;
+
+/** Old hashed bundles from previous deploys pile up; drop the oldest entries. */
+async function trimCache(cache) {
+  try {
+    const keys = await cache.keys();
+    const extra = keys.length - MAX_STATIC_ENTRIES;
+    for (let i = 0; i < extra; i++) await cache.delete(keys[i]);
+  } catch {
+    /* ignore */
+  }
 }
 
 async function cacheFirst(request) {
@@ -51,56 +69,96 @@ async function cacheFirst(request) {
   const hit = await cache.match(request);
   if (hit) return hit;
   const res = await fetch(request);
-  if (res.ok) cache.put(request, res.clone()).catch(() => undefined);
+  if (res.ok && res.type === 'basic') {
+    cache
+      .put(request, res.clone())
+      .then(() => trimCache(cache))
+      .catch(() => undefined);
+  }
   return res;
 }
 
-async function networkFirst(request) {
+async function staleWhileRevalidate(event) {
+  const { request } = event;
+  const cache = await caches.open(STATIC_CACHE);
+  const hit = await cache.match(request);
+  const network = fetch(request)
+    .then((res) => {
+      if (res.ok && res.type === 'basic') cache.put(request, res.clone()).catch(() => undefined);
+      return res;
+    })
+    .catch(() => undefined);
+  if (hit) {
+    event.waitUntil(network);
+    return hit;
+  }
+  const res = await network;
+  return res || Response.error();
+}
+
+async function networkFirst(event) {
+  const { request } = event;
   const cache = await caches.open(PAGE_CACHE);
   try {
-    const res = await fetch(request);
-    if (res.ok) cache.put(request, res.clone()).catch(() => undefined);
+    const preloaded = await event.preloadResponse;
+    const res = preloaded || (await fetchWithTimeout(request, NAV_TIMEOUT_MS));
+    if (res.ok && res.type === 'basic') {
+      // Store under the scope root so the offline fallback is always the latest shell
+      cache.put('./', res.clone()).catch(() => undefined);
+    }
     return res;
   } catch (err) {
-    const hit = (await cache.match(request)) || (await cache.match('./'));
+    const hit = (await cache.match('./')) || (await cache.match(request, { ignoreSearch: true }));
     if (hit) return hit;
     throw err;
   }
 }
 
-async function staleWhileRevalidate(request) {
-  const cache = await caches.open(FONT_CACHE);
-  const hit = await cache.match(request);
-  const network = fetch(request)
-    .then((res) => {
-      if (res.ok || res.type === 'opaque') cache.put(request, res.clone()).catch(() => undefined);
-      return res;
-    })
-    .catch(() => hit);
-  return hit || network;
+function fetchWithTimeout(request, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    fetch(request).then(
+      (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
-  const url = new URL(request.url);
-
-  // Cross-origin: only fonts get cached; everything else (PeerJS, etc.) goes straight to network
-  if (url.origin !== self.location.origin) {
-    if (FONT_HOSTS.includes(url.hostname)) event.respondWith(staleWhileRevalidate(request));
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
     return;
   }
 
-  // Never cache API calls
-  if (url.pathname.includes('/api/')) return;
+  // Cross-origin (fonts, PeerJS, TURN/ICE, analytics...): let the browser handle it, never cache.
+  if (url.origin !== self.location.origin) return;
+  // Never intercept API / Netlify function calls.
+  if (isBypassed(url)) return;
+  // Range requests (media) are not cacheable as full responses.
+  if (request.headers.has('range')) return;
 
-  if (request.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('/index.html')) {
-    event.respondWith(networkFirst(request));
+  if (request.mode === 'navigate') {
+    event.respondWith(networkFirst(event));
     return;
   }
 
-  if (isStaticAsset(url)) {
+  if (isHashedAsset(url)) {
     event.respondWith(cacheFirst(request));
+    return;
+  }
+
+  if (isStaticFile(url)) {
+    event.respondWith(staleWhileRevalidate(event));
   }
 });

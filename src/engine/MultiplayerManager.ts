@@ -12,31 +12,43 @@ const ICE_ENDPOINT = `${import.meta.env.VITE_API_BASE ?? ''}/api/ice-servers`;
 const ICE_FETCH_TIMEOUT_MS = 2500;
 const ICE_CACHE_MS = 30 * 60 * 1000;
 
-let iceCache: { servers: RTCIceServer[]; at: number } | null = null;
+/** When the endpoint is missing (e.g. plain `npm run dev`) don't retry it on every host/join. */
+const ICE_FAILURE_CACHE_MS = 60 * 1000;
+
+let iceCache: { servers: RTCIceServer[]; at: number; ttl: number } | null = null;
+
+const isIceServer = (s: unknown): s is RTCIceServer => {
+  if (typeof s !== 'object' || s === null) return false;
+  const urls = (s as RTCIceServer).urls;
+  return typeof urls === 'string' || (Array.isArray(urls) && urls.length > 0 && urls.every((u) => typeof u === 'string'));
+};
 
 /** Fetch TURN/STUN servers from the backend; falls back to public STUN. Never throws. */
 async function loadIceServers(): Promise<RTCIceServer[]> {
-  if (iceCache && Date.now() - iceCache.at < ICE_CACHE_MS) return iceCache.servers;
+  if (iceCache && Date.now() - iceCache.at < iceCache.ttl) return iceCache.servers;
+  const fallback = (): RTCIceServer[] => {
+    iceCache = { servers: DEFAULT_ICE_SERVERS, at: Date.now(), ttl: ICE_FAILURE_CACHE_MS };
+    return DEFAULT_ICE_SERVERS;
+  };
+  if (typeof fetch !== 'function' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return DEFAULT_ICE_SERVERS;
+  }
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), ICE_FETCH_TIMEOUT_MS);
   try {
     const res = await fetch(ICE_ENDPOINT, { signal: ctrl.signal, cache: 'no-store' });
-    if (!res.ok) return DEFAULT_ICE_SERVERS;
-    const body = (await res.json()) as { iceServers?: unknown };
-    const list = Array.isArray(body?.iceServers) ? body.iceServers : [];
-    const valid = list.filter(
-      (s): s is RTCIceServer =>
-        typeof s === 'object' &&
-        s !== null &&
-        (typeof (s as RTCIceServer).urls === 'string' || Array.isArray((s as RTCIceServer).urls))
-    );
-    if (valid.length === 0) return DEFAULT_ICE_SERVERS;
+    // Vite dev serves index.html for unknown paths: treat anything that isn't JSON as "no endpoint".
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('json')) return fallback();
+    const body = (await res.json()) as { iceServers?: unknown } | null;
+    const list: unknown[] = Array.isArray(body?.iceServers) ? body.iceServers : [];
+    const valid = list.filter(isIceServer).slice(0, 8);
+    if (valid.length === 0) return fallback();
     // Keep public STUN as a cheap first candidate alongside TURN.
     const servers = [...DEFAULT_ICE_SERVERS.slice(0, 1), ...valid];
-    iceCache = { servers, at: Date.now() };
+    iceCache = { servers, at: Date.now(), ttl: ICE_CACHE_MS };
     return servers;
   } catch {
-    return DEFAULT_ICE_SERVERS;
+    return fallback();
   } finally {
     window.clearTimeout(timer);
   }
@@ -82,8 +94,11 @@ interface FinishPacket { type: 'finish'; raceId: string }
 interface ResultEntry { id: string; name: string; finishMs: number }
 interface ResultsPacket { type: 'results'; raceId: string; entries: ResultEntry[] }
 interface EmotePacket { type: 'emote'; id: string; emote: string }
+/** Host -> would-be guest when the room has no free slot (sent right before closing). */
+interface FullPacket { type: 'full' }
 
 type NetPacket =
+  | FullPacket
   | GhostPacket
   | HelloPacket
   | PingPacket
@@ -139,6 +154,21 @@ const ACTIVE_SEND_INTERVAL = 0.05; // 20Hz while moving
 const IDLE_HEARTBEAT_INTERVAL = 0.5; // 2Hz heartbeat while stationary
 const GHOST_TIMEOUT_MS = 6500;
 const JOIN_TIMEOUT_MS = 12000;
+/** Creating a room (signalling server registration) must finish within this time. */
+const HOST_OPEN_TIMEOUT_MS = 15000;
+/** A guest connection that never opens is dropped after this (frees its slot). */
+const PENDING_CONN_TIMEOUT_MS = 15000;
+/** Guests ping the host this often (timer-driven, so it works while the game loop is paused). */
+const KEEPALIVE_INTERVAL_MS = 2000;
+/** Guest gives up on a silent host after this. */
+const HOST_SILENCE_TIMEOUT_MS = 15000;
+/** Host drops a silent guest after this. */
+const GUEST_SILENCE_TIMEOUT_MS = 20000;
+/** Signalling-server reconnect attempts (existing peer links keep working meanwhile). */
+const MAX_SIGNAL_RECONNECTS = 5;
+/** Per-guest cap on relayed packets per second (flood protection). */
+const MAX_GUEST_PACKETS_PER_SEC = 60;
+const MAX_CLOCK_SAMPLES = 16;
 const MAX_GUESTS = 8;
 const HOST_ID_RETRIES = 3;
 const CLOCK_SAMPLES = 5;
@@ -211,6 +241,18 @@ export class MultiplayerManager {
   private race: ActiveRace | null = null;
   private raceResults = new Map<string, ResultEntry>();
   private localFinishMs: number | null = null;
+  /** True when the current race's start time was converted before any clock sample arrived. */
+  private raceNeedsClockFix = false;
+  /** Connections accepted by the host that have not opened yet (they still hold a slot). */
+  private pendingConns = new Set<DataConnection>();
+  /** Last time (Date.now()) any packet arrived, per remote peer id. */
+  private lastHeard = new Map<string, number>();
+  private packetBudget = new Map<string, { windowStart: number; count: number }>();
+  private keepaliveTimer: number | null = null;
+  private signalReconnects = 0;
+  private reconnectTimer: number | null = null;
+  /** Rejects in-flight hostRoom/joinRoom promises when the session is torn down. */
+  private pendingCancels = new Set<() => void>();
 
   public role: ConnectionRole = 'offline';
   public roomCode = '';
@@ -248,6 +290,10 @@ export class MultiplayerManager {
 
   // ------------------------------------------------------------------ hosting
 
+  /**
+   * Creates a room and resolves with its code. Rejects (never hangs) on failure, timeout,
+   * or when disconnect()/another host/join call supersedes it — callers must `.catch()`.
+   */
   public async hostRoom(playerName: string, onStatus?: (msg: string) => void): Promise<string> {
     this.disconnect();
     const session = this.session;
@@ -264,6 +310,7 @@ export class MultiplayerManager {
       this.roomCode = code;
       try {
         const id = await this.openHostPeer(code, iceServers, session, onStatus);
+        this.startKeepalive(session);
         return id;
       } catch (err) {
         lastErr = err;
@@ -275,7 +322,7 @@ export class MultiplayerManager {
     }
 
     // Hosting failed before 'open': reset fully to offline.
-    const type = (lastErr as { type?: string })?.type ?? 'unknown';
+    const type = (lastErr as { type?: string })?.type ?? (lastErr as Error)?.message ?? 'unknown';
     this.disconnect();
     this.setStatus(`Could not host (${type})`, onStatus);
     throw lastErr instanceof Error ? lastErr : new Error(String(type));
@@ -288,13 +335,40 @@ export class MultiplayerManager {
     onStatus?: (msg: string) => void
   ): Promise<string> {
     return new Promise((resolve, reject) => {
+      let settled = false;
       let opened = false;
+      let timer = 0;
       const peer = new Peer(code, { config: { iceServers } });
       this.peer = peer;
 
+      const fail = (err: unknown): void => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        this.pendingCancels.delete(cancel);
+        if (this.peer === peer) this.peer = null;
+        try {
+          peer.destroy();
+        } catch {
+          // ignore
+        }
+        reject(err);
+      };
+      const cancel = (): void => fail(new Error('Cancelled'));
+      this.pendingCancels.add(cancel);
+      timer = window.setTimeout(() => fail(new Error('timeout')), HOST_OPEN_TIMEOUT_MS);
+
       peer.on('open', (id) => {
         if (session !== this.session) return;
+        this.signalReconnects = 0;
+        if (opened) {
+          this.setStatus(`Hosting ${id} · ${this.connections.size} joined`, onStatus);
+          return;
+        }
         opened = true;
+        settled = true;
+        window.clearTimeout(timer);
+        this.pendingCancels.delete(cancel);
         this.roomCode = id;
         this.setStatus(`Hosting ${id}`, onStatus);
         resolve(id);
@@ -302,30 +376,26 @@ export class MultiplayerManager {
 
       peer.on('connection', (conn) => {
         if (session !== this.session) {
-          conn.close();
+          this.closeQuietly(conn);
           return;
         }
-        if (this.connections.size >= MAX_GUESTS) {
-          conn.on('open', () => conn.close());
+        if (this.connections.size + this.pendingConns.size >= MAX_GUESTS) {
+          conn.on('open', () => {
+            this.safeSend(conn, { type: 'full' });
+            window.setTimeout(() => this.closeQuietly(conn), 400);
+          });
+          window.setTimeout(() => this.closeQuietly(conn), PENDING_CONN_TIMEOUT_MS);
           return;
         }
         this.registerConnection(conn, session);
       });
 
-      peer.on('disconnected', () => {
-        if (session === this.session && !peer.destroyed) peer.reconnect();
-      });
+      peer.on('disconnected', () => this.scheduleSignalReconnect(peer, session));
 
       peer.on('error', (err) => {
         if (session !== this.session) return;
         if (!opened) {
-          try {
-            peer.destroy();
-          } catch {
-            // ignore
-          }
-          if (this.peer === peer) this.peer = null;
-          reject(err);
+          fail(err);
           return;
         }
         this.setStatus(`Host error: ${err.type}`, onStatus);
@@ -335,6 +405,10 @@ export class MultiplayerManager {
 
   // ------------------------------------------------------------------ joining
 
+  /**
+   * Joins a room. Rejects (never hangs) on failure, timeout, or when disconnect()/another
+   * host/join call supersedes it — callers must `.catch()`.
+   */
   public async joinRoom(
     roomCode: string,
     playerName: string,
@@ -343,7 +417,7 @@ export class MultiplayerManager {
     this.disconnect();
     const session = this.session;
     this.playerName = sanitizeName(playerName);
-    let cleanCode = roomCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    let cleanCode = String(roomCode ?? '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 32);
     if (!cleanCode.startsWith('CROWN-')) cleanCode = `CROWN-${cleanCode}`;
 
     this.roomCode = cleanCode;
@@ -355,21 +429,13 @@ export class MultiplayerManager {
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      const peer = new Peer({ config: { iceServers } });
-      this.peer = peer;
-
-      const timer = window.setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        this.disconnect();
-        this.setStatus(`Timed out joining ${cleanCode}`, onStatus);
-        reject(new Error('Join timeout'));
-      }, JOIN_TIMEOUT_MS);
 
       const finishOk = (): void => {
         if (settled) return;
         settled = true;
         window.clearTimeout(timer);
+        this.pendingCancels.delete(cancel);
+        this.startKeepalive(session);
         resolve();
       };
 
@@ -377,14 +443,49 @@ export class MultiplayerManager {
         if (settled) return;
         settled = true;
         window.clearTimeout(timer);
-        this.disconnect();
-        this.setStatus(msg, onStatus);
+        this.pendingCancels.delete(cancel);
+        // Only tear down if this join still owns the manager (a newer session must survive).
+        if (session === this.session) {
+          this.disconnect();
+          this.setStatus(msg, onStatus);
+        }
         reject(err);
       };
 
+      const cancel = (): void => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        this.pendingCancels.delete(cancel);
+        reject(new Error('Cancelled'));
+      };
+      this.pendingCancels.add(cancel);
+
+      const timer = window.setTimeout(
+        () => finishErr(`Timed out joining ${cleanCode}`, new Error('Join timeout')),
+        JOIN_TIMEOUT_MS
+      );
+
+      let peer: Peer;
+      try {
+        peer = new Peer({ config: { iceServers } });
+      } catch (err) {
+        finishErr('Multiplayer is not supported in this browser', err);
+        return;
+      }
+      this.peer = peer;
+
+      let connecting = false;
       peer.on('open', () => {
         if (session !== this.session) return;
+        this.signalReconnects = 0;
+        if (connecting) return; // signalling reconnect; the data link is already up
+        connecting = true;
         const conn = peer.connect(cleanCode, { reliable: true });
+        if (!conn) {
+          finishErr('Could not connect', new Error('connect failed'));
+          return;
+        }
         this.registerConnection(conn, session);
 
         conn.on('open', () => {
@@ -396,28 +497,99 @@ export class MultiplayerManager {
         conn.on('error', (err) => finishErr('Connection failed', err));
       });
 
-      peer.on('disconnected', () => {
-        if (session === this.session && !peer.destroyed) peer.reconnect();
-      });
+      peer.on('disconnected', () => this.scheduleSignalReconnect(peer, session));
 
       peer.on('error', (err) => {
         if (session !== this.session) return;
-        if (!settled) finishErr(`Could not join (${err.type})`, err);
-        else this.setStatus(`Network error: ${err.type}`);
+        if (!settled) {
+          const msg = err.type === 'peer-unavailable' ? `Room ${cleanCode} not found` : `Could not join (${err.type})`;
+          finishErr(msg, err);
+        } else {
+          this.setStatus(`Network error: ${err.type}`);
+        }
       });
     });
   }
 
+  /** Re-registers with the signalling server (with backoff); peer links stay up meanwhile. */
+  private scheduleSignalReconnect(peer: Peer, session: number): void {
+    if (session !== this.session || this.peer !== peer || peer.destroyed || this.reconnectTimer !== null) return;
+    if (this.signalReconnects >= MAX_SIGNAL_RECONNECTS) return;
+    const delay = 1000 * 2 ** this.signalReconnects;
+    this.signalReconnects++;
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (session !== this.session || peer.destroyed || !peer.disconnected) return;
+      try {
+        peer.reconnect();
+      } catch {
+        // ignore; the next 'disconnected' event schedules another try
+      }
+    }, delay);
+  }
+
+  /** Timer-driven liveness: guests ping the host; both sides drop links that went silent. */
+  private startKeepalive(session: number): void {
+    this.stopKeepalive();
+    this.keepaliveTimer = window.setInterval(() => {
+      if (session !== this.session) {
+        this.stopKeepalive();
+        return;
+      }
+      const now = Date.now();
+      if (this.role === 'guest') {
+        const hostConn = this.connections.get(this.roomCode);
+        const last = this.lastHeard.get(this.roomCode) ?? now;
+        if (!hostConn || now - last > HOST_SILENCE_TIMEOUT_MS) {
+          this.disconnect();
+          this.setStatus('Lost connection to the host.');
+          return;
+        }
+        this.sendPing(hostConn);
+      } else if (this.role === 'host') {
+        for (const [id, conn] of this.connections) {
+          const last = this.lastHeard.get(id) ?? now;
+          if (now - last > GUEST_SILENCE_TIMEOUT_MS) {
+            this.closeQuietly(conn);
+            this.dropGuest(id);
+          }
+        }
+      }
+    }, KEEPALIVE_INTERVAL_MS);
+  }
+
+  private stopKeepalive(): void {
+    if (this.keepaliveTimer !== null) {
+      window.clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+  }
+
+  private closeQuietly(conn: DataConnection): void {
+    try {
+      conn.close();
+    } catch {
+      // Ignore
+    }
+  }
+
   public disconnect(): void {
     this.session++;
-    for (const conn of this.connections.values()) {
-      try {
-        conn.close();
-      } catch {
-        // Ignore
-      }
+    // Settle any in-flight host/join promise first (they reject with 'Cancelled').
+    for (const cancel of Array.from(this.pendingCancels)) cancel();
+    this.pendingCancels.clear();
+    this.stopKeepalive();
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
+    this.signalReconnects = 0;
+    for (const conn of this.connections.values()) this.closeQuietly(conn);
+    for (const conn of this.pendingConns) this.closeQuietly(conn);
     this.connections.clear();
+    this.pendingConns.clear();
+    this.lastHeard.clear();
+    this.packetBudget.clear();
     this.ghosts.clear();
     this.peerInfo.clear();
     this.emotes.clear();
@@ -439,6 +611,7 @@ export class MultiplayerManager {
     this.raceState = 'none';
     this.raceResults.clear();
     this.localFinishMs = null;
+    this.raceNeedsClockFix = false;
     this.statusText = 'Offline';
     this.onWindClockOffset?.(null);
     this.onStatusChange?.(this.statusText, false);
@@ -493,6 +666,8 @@ export class MultiplayerManager {
     };
     this.raceResults.clear();
     this.localFinishMs = null;
+    // A guest that joined mid-countdown may get the race before its first clock sample.
+    this.raceNeedsClockFix = this.role === 'guest' && this.clockSamples.length === 0;
     this.raceState = Date.now() < startAtLocalMs ? 'countdown' : 'running';
     this.onWindClockOffset?.(null);
     this.onRaceStart?.({ raceId: p.raceId, startAtLocalMs, preset: p.preset, mirror: p.mirror });
@@ -841,12 +1016,28 @@ export class MultiplayerManager {
 
   private registerConnection(conn: DataConnection, session: number): void {
     const isHostConn = (): boolean => this.role === 'guest' && conn.peer === this.roomCode;
+    const asHost = this.role === 'host';
+    let opened = false;
+
+    if (asHost) {
+      this.pendingConns.add(conn);
+      // A guest whose link never opens must not hold a slot forever.
+      window.setTimeout(() => {
+        if (!opened && this.pendingConns.delete(conn)) this.closeQuietly(conn);
+      }, PENDING_CONN_TIMEOUT_MS);
+    }
 
     const onReady = (): void => {
-      if (session !== this.session) return;
+      if (opened || session !== this.session) return;
+      opened = true;
+      this.pendingConns.delete(conn);
+      const previous = this.connections.get(conn.peer);
+      if (previous && previous !== conn) this.closeQuietly(previous);
       this.connections.set(conn.peer, conn);
+      this.lastHeard.set(conn.peer, Date.now());
       this.safeSend(conn, this.helloPacket());
       if (this.role === 'host') {
+        this.setStatus(`Hosting ${this.roomCode} · ${this.connections.size} joined`);
         // Tell the newcomer about everyone already here, and any race in progress.
         for (const [id, info] of this.peerInfo) {
           if (id === conn.peer) continue;
@@ -878,28 +1069,65 @@ export class MultiplayerManager {
     else conn.on('open', onReady);
 
     conn.on('data', (raw) => {
-      if (session !== this.session) return;
-      if (this.role === 'host') this.handleFromGuest(conn, raw);
-      else if (isHostConn()) this.handleFromHost(conn, raw);
+      if (session !== this.session || this.connections.get(conn.peer) !== conn) return;
+      this.lastHeard.set(conn.peer, Date.now());
+      try {
+        if (this.role === 'host') {
+          if (!this.withinBudget(conn.peer)) return;
+          this.handleFromGuest(conn, raw);
+        } else if (isHostConn()) {
+          this.handleFromHost(conn, raw);
+        }
+      } catch {
+        // A malformed packet must never take the game loop down.
+      }
     });
 
-    conn.on('close', () => {
+    const onGone = (): void => {
+      this.pendingConns.delete(conn);
       if (session !== this.session) return;
-      this.connections.delete(conn.peer);
+      // Ignore a stale link that was already replaced or dropped.
+      if (this.connections.get(conn.peer) !== conn) return;
       if (this.role === 'host') {
-        this.ghosts.delete(conn.peer);
-        this.peerInfo.delete(conn.peer);
-        this.emotes.delete(conn.peer);
-        const leave: LeavePacket = { type: 'leave', id: conn.peer };
-        this.broadcast(leave);
-        this.setStatus(`Hosting ${this.roomCode} · ${this.connections.size} joined`);
+        this.dropGuest(conn.peer);
       } else if (isHostConn()) {
         this.disconnect();
         this.setStatus('Host closed the room.');
       }
+    };
+
+    conn.on('close', onGone);
+    conn.on('error', () => {
+      if (session !== this.session) return;
+      this.closeQuietly(conn);
+      onGone();
     });
   }
 
+  /** Host: forget a guest and tell everyone else. */
+  private dropGuest(id: string): void {
+    this.connections.delete(id);
+    this.lastHeard.delete(id);
+    this.packetBudget.delete(id);
+    this.ghosts.delete(id);
+    this.peerInfo.delete(id);
+    this.emotes.delete(id);
+    const leave: LeavePacket = { type: 'leave', id };
+    this.broadcast(leave);
+    this.setStatus(`Hosting ${this.roomCode} · ${this.connections.size} joined`);
+  }
+
+  /** Host-side flood guard: at most MAX_GUEST_PACKETS_PER_SEC packets per guest per second. */
+  private withinBudget(id: string): boolean {
+    const now = Date.now();
+    const b = this.packetBudget.get(id);
+    if (!b || now - b.windowStart >= 1000) {
+      this.packetBudget.set(id, { windowStart: now, count: 1 });
+      return true;
+    }
+    b.count++;
+    return b.count <= MAX_GUEST_PACKETS_PER_SEC;
+  }
   private handleFromGuest(conn: DataConnection, raw: unknown): void {
     if (!isObj(raw)) return;
     const guestId = conn.peer;
@@ -957,15 +1185,22 @@ export class MultiplayerManager {
     if (!isObj(raw)) return;
     const self = this.selfId;
     switch (raw.type) {
+      case 'full': {
+        this.disconnect();
+        this.setStatus(`Room is full (${MAX_GUESTS + 1} players max).`);
+        return;
+      }
       case 'state': {
         const p = this.parseState(raw);
         if (!p || p.id === self) return;
+        if (!this.ghosts.has(p.id) && this.ghosts.size > MAX_GUESTS) return;
         this.upsertGhost(p);
         return;
       }
       case 'hello': {
         const info = this.parseHello(raw);
         if (!info || !isStr(raw.id, 64) || raw.id === self) return;
+        if (!this.peerInfo.has(raw.id) && this.peerInfo.size > MAX_GUESTS) return;
         this.peerInfo.set(raw.id, info);
         if (
           raw.id === conn.peer &&
@@ -981,9 +1216,21 @@ export class MultiplayerManager {
         if (rtt < 0 || rtt > 30000) return;
         const offset = raw.hostNowMs + rtt / 2 - Date.now();
         this.clockSamples.push({ rtt, offset });
+        if (this.clockSamples.length > MAX_CLOCK_SAMPLES) this.clockSamples.shift();
         const best = this.clockSamples.reduce((a, b) => (b.rtt < a.rtt ? b : a));
+        const prevOffset = this.hostClockOffsetMs;
+        const first = this.clockSamples.length === 1;
         this.hostClockOffsetMs = best.offset;
-        if (this.raceState === 'none') this.onWindClockOffset?.(best.offset);
+        // Only re-sync consumers when the estimate actually moved (keepalive pongs arrive every 2 s).
+        if (first || Math.abs(best.offset - prevOffset) > 3) {
+          if (this.raceState === 'none') this.onWindClockOffset?.(best.offset);
+          // Keep the countdown on the host's timeline as the estimate improves.
+          if (this.race && (this.raceState === 'countdown' || this.raceNeedsClockFix)) {
+            this.race.startAtLocalMs = this.race.startAtHostMs - best.offset;
+            if (this.raceState === 'countdown' && Date.now() >= this.race.startAtLocalMs) this.raceState = 'running';
+          }
+        }
+        this.raceNeedsClockFix = false;
         if (this.clockSamples.length < CLOCK_SAMPLES) {
           const session = this.session;
           window.setTimeout(() => {

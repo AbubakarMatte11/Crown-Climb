@@ -1,8 +1,11 @@
-import { CHAR_TO_TILE, COLS, ROWS_PER_SCREEN } from './TileMap';
+import { COLS, ROWS_PER_SCREEN } from './TileMap';
 import { DEFAULT_SPAWN_X, FLOOR_META, SECRET_WARPS, SUMMIT_GOAL, TEST_TOWER_ASCII } from './testTower';
 import type { FloorMeta, FloorTheme, Rect, SecretWarpDef } from './types';
 
-const THEMES: ReadonlySet<string> = new Set(['stone', 'wood', 'frost', 'temple', 'brass', 'village', 'storm']);
+/** Tiles the game ships with (W = legacy portal, loads as air). Removed mechanics are rejected. */
+const ALLOWED_CHARS: ReadonlySet<string> = new Set(['.', '#', '/', String.fromCharCode(92), 'I', 'S', 'B', '<', '>', 'W']);
+
+const THEMES: ReadonlySet<string> = new Set(['stone', 'wood', 'frost', 'temple', 'brass', 'village', 'storm', 'alpine', 'cathedral', 'crystal', 'garden']);
 
 /** A complete, shareable tower: tiles + floor names/wind + secret warps + crown position */
 export interface TowerDef {
@@ -58,7 +61,7 @@ export function validateTowerDef(raw: unknown): TowerDef | null {
   if (rows.length / ROWS_PER_SCREEN > MAX_SCREENS) return null;
   for (const row of rows) {
     if (typeof row !== 'string' || row.length !== COLS) return null;
-    for (const ch of row) if (!(ch in CHAR_TO_TILE)) return null;
+    for (const ch of row) if (!ALLOWED_CHARS.has(ch)) return null;
   }
   const screens = rows.length / ROWS_PER_SCREEN;
   const baseFloors = defaultFloors(screens);

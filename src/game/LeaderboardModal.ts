@@ -59,7 +59,7 @@ export class LeaderboardModal {
     actions.className = 'modal-actions';
     const refreshBtn = el('button', {}, 'Refresh');
     refreshBtn.type = 'button';
-    refreshBtn.addEventListener('click', () => this.load());
+    refreshBtn.addEventListener('click', () => void this.load());
     const closeBtn = el('button', {}, 'Close');
     closeBtn.type = 'button';
     closeBtn.addEventListener('click', () => this.close());
@@ -96,7 +96,7 @@ export class LeaderboardModal {
     this.pbEl.style.display = opts.personalBestText ? '' : 'none';
     this.lastFocus = document.activeElement;
     this.root.classList.remove('hidden');
-    this.load();
+    void this.load();
   }
 
   public close(): void {
@@ -112,13 +112,22 @@ export class LeaderboardModal {
     );
   }
 
+  /** Never rejects: every failure becomes a message in the modal. */
   private async load(): Promise<void> {
     const token = ++this.loadToken;
     this.setMessage('Loading…');
-    const entries = await fetchBoard(this.boardKey);
+    let entries: Entry[] | null = null;
+    try {
+      entries = await fetchBoard(this.boardKey);
+    } catch {
+      entries = null;
+    }
     if (token !== this.loadToken || !this.isOpen) return;
     if (entries === null) {
-      this.setMessage('Offline — leaderboard unavailable. Try again later.');
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      this.setMessage(
+        offline ? 'You are offline — the leaderboard needs a connection.' : 'Leaderboard unavailable right now. Try again later.'
+      );
       return;
     }
     if (entries.length === 0) {

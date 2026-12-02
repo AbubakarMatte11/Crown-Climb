@@ -1,5 +1,5 @@
 /**
- * Generates the 14-floor tower in src/game/testTower.ts.
+ * Generates the 10-floor tower in src/game/testTower.ts.
  *
  * Design rules (original layouts using classic charge-jump design principles):
  *  - Every floor has a solid floor with one 4-tile opening; a miss drops you at most one
@@ -79,28 +79,49 @@ const SCENES = {
     ['h', 7, 7, 9], // broken bridge stub
     ['box', 3, 2, 20, 5], // far tower (its top is the exit)
   ],
+  // 7 — Snowcap Pass: deep-snow ledges (no walking) in strong wind; an overhang caps full jumps
+  7: [
+    ['h', 17, 12, 15, 'S'], // snowdrift ledge
+    ['h', 13, 18, 21], // rock outcrop
+    ['h', 9, 20, 23, 'S'], // snow-capped overhang (also a risky fork)
+    ['h', 10, 9, 12], // wooden scaffold
+    ['h', 6, 15, 18, 'S'], // snowy shelf
+    ['h', 3, 23, 26], // pass summit rock (exit)
+    ['box', 14, 26, 20, 28], // cliff base
+  ],
+  // 8 — Bell Cathedral: a bowl that keeps falls inside; narrow chandeliers and a wall bounce
+  8: [
+    ['box', 18, 9, 20, 13], // altar
+    ['h', 14, 17, 18], // chandelier
+    ['h', 10, 22, 23], // chandelier near the buttress (overshoot and rebound)
+    ['h', 7, 12, 15], // rose-window ledge
+    ['h', 3, 2, 6], // organ loft (exit)
+    ['box', 8, 1, 20, 3], // left buttress
+    ['s', 8, 4, BS], // sloped buttress cap
+    ['box', 6, 27, 16, 28], // right buttress
+    ['s', 6, 26, '/'],
+  ],
+  // 9 — Crystal Caverns: glowing mushroom caps launch you, crystal ledges slide
+  9: [
+    ['h', 18, 9, 11, 'B'], // mushroom cap
+    ['h', 10, 15, 18, 'I'], // crystal ledge
+    ['v', 19, 9, 10], // crystal wall that stops your slide
+    ['h', 6, 6, 9], // stalactite ledge
+    ['box', 2, 5, 3, 7], // stalactite ceiling over its left end
+    ['h', 5, 14, 16, 'I'], // high crystal
+    ['h', 3, 22, 26], // cave mouth (exit)
+    ['v', 23, 16, 20], // stalagmite
+  ],
+  // 10 — Sky Gardens: floating islands in the wind; the crown sits on a gazebo you can overshoot
+  10: [
+    ['h', 17, 9, 13], // garden island
+    ['h', 14, 2, 4, 'B'], // flower pad by the wall
+    ['h', 10, 9, 12, 'I'], // glass bridge
+    ['h', 7, 19, 22], // island
+  ],
 };
 
-// ---------------------------------------------------------------------------
-// Floors 7-14 (lane-based layouts, to be redesigned next)
-// ---------------------------------------------------------------------------
-const LANES = {
-  6: { L: [2, 7], C: [12, 17], R: [22, 27] },
-  5: { L: [2, 6], C: [12, 16], R: [22, 26] },
-  4: { L: [4, 7], C: [13, 16], R: [22, 25] },
-  3: { L: [4, 6], C: [13, 15], R: [22, 24] },
-};
-const LANE_FLOORS = {
-  7: [4, [[16, 'C'], [11, 'L'], [7, 'C'], [3, 'R']]],
-  8: [4, [[16, 'C'], [11, 'R', '>'], [7, 'C', '<'], [3, 'L']]],
-  9: [4, [[16, 'C'], [11, 'L', 'I'], [6, 'C'], [3, 'R']]],
-  10: [3, [[16, 'C', '>'], [11, 'R'], [7, 'C', 'B'], [3, 'L']]],
-  11: [3, [[16, 'C', '#', true], [11, 'L', 'B'], [7, 'C', '#', true], [3, 'R']]],
-  12: [3, [[16, 'C'], [11, 'R', '<'], [7, 'C', '<'], [3, 'L']]],
-  13: [3, [[16, 'C'], [11, 'L', 'I'], [7, 'C', 'I'], [3, 'R']]],
-  14: [3, [[16, 'R', 'B'], [12, 'C', 'I'], [8, 'L']]],
-};
-const TOP = 14;
+const TOP = 10;
 
 function buildFloor(f) {
   const rows = Array.from({ length: 22 }, () => Array.from('#' + '.'.repeat(28) + '#'));
@@ -128,15 +149,7 @@ function buildFloor(f) {
       }
     }
   } else {
-    const [width, ledges] = LANE_FLOORS[f];
-    for (const [row, lane, ch = '#', slopes = false] of ledges) {
-      const [a, b] = LANES[width][lane];
-      for (let c = a; c <= b; c++) rows[row][c] = ch;
-      if (slopes) {
-        if (a - 1 >= 1) rows[row][a - 1] = '/';
-        if (b + 1 <= 28) rows[row][b + 1] = BS;
-      }
-    }
+    throw new Error('No scene defined for floor ' + f);
   }
   if (f === TOP) {
     for (let c = 12; c <= 17; c++) rows[4][c] = '#'; // crown pedestal
@@ -146,8 +159,7 @@ function buildFloor(f) {
 
 const NAMES = {
   1: 'Wrecked Galleon', 2: 'Frozen Bastion', 3: 'Sunken Temple', 4: 'Clockwork Tower', 5: 'Cliffside Village',
-  6: 'Storm Bridge', 7: 'Tempest Gallery', 8: 'Glacial Gale', 9: 'Abyssal Spire', 10: 'Celestial Summit',
-  11: 'Springmoss Terrace', 12: 'Gearworks Gallery', 13: 'Crumbling Causeway', 14: "Crown's Rest",
+  6: 'Storm Bridge', 7: 'Snowcap Pass', 8: 'Bell Cathedral', 9: 'Crystal Caverns', 10: 'Sky Gardens',
 };
 
 const all = [];

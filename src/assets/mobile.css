@@ -3,23 +3,11 @@
   --touch-opacity: 0.9;
 }
 
+/* Shown only once TouchControls marks the page as touch-first (body.is-touch);
+   Platform.getLayoutReserve() uses the same flag, so the canvas reserve always matches. */
 .touch-controls {
   display: none;
   pointer-events: none;
-}
-
-@media (max-width: 768px), (pointer: coarse) {
-  .modal-card input,
-  .modal-actions button {
-    font-size: 16px;
-    min-height: 44px;
-  }
-}
-
-@media (pointer: coarse) {
-  .touch-controls {
-    display: block;
-  }
 }
 
 body.is-touch .touch-controls {
@@ -40,6 +28,10 @@ body.is-touch .touch-controls {
   top: calc(10px + env(safe-area-inset-top));
   gap: 8px;
   opacity: max(var(--touch-opacity, 0.9), 0.75);
+}
+
+.touch-group--top [data-ui='menu'] {
+  order: -1;
 }
 
 .touch-group--move {
@@ -81,16 +73,19 @@ body.left-handed .touch-group--jump {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
+  outline: none;
   transition: transform 0.06s ease, background 0.08s ease, border-color 0.08s ease;
 }
 
+/* Small top buttons: 40px visual, 44px hit area via the transparent border */
 .touch-btn--small {
-  height: 36px;
-  min-height: 36px;
-  padding: 0 11px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 12px;
   font-size: 12px;
-  border-radius: 9px;
+  border-radius: 10px;
 }
 
 .touch-btn--dir {
@@ -126,16 +121,15 @@ body.in-room .touch-btn--emote {
   display: flex;
 }
 
-/* DEV button only when dev tools are enabled */
-.touch-btn[data-ui='dev'] {
-  display: none;
+/* Landscape: stack the top buttons in a column in the right-hand gutter so they never cover the canvas */
+@media (orientation: landscape) {
+  .touch-group--top {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
-body.dev-tools .touch-btn[data-ui='dev'] {
-  display: flex;
-}
-
-/* Portrait phones: compact buttons slightly so they never crowd small screens */
+/* Narrow portrait phones: compact buttons slightly so they never crowd small screens */
 @media (max-width: 440px) {
   .touch-btn--dir {
     width: calc(64px * var(--touch-scale, 1));
@@ -151,7 +145,6 @@ body.dev-tools .touch-btn[data-ui='dev'] {
 
 /* Portrait: top buttons sit just above the move/jump row at the bottom */
 @media (orientation: portrait) {
-  body.is-touch .touch-group--top,
   .touch-group--top {
     top: auto;
     right: calc(14px + env(safe-area-inset-right));
@@ -164,8 +157,11 @@ body.dev-tools .touch-btn[data-ui='dev'] {
   }
 
   /* In drag mode there are no bottom buttons, so keep the top group at the top */
-  body.touch-mode-drag .touch-group--top {
+  body.touch-mode-drag .touch-group--top,
+  body.touch-mode-drag.left-handed .touch-group--top {
     top: calc(10px + env(safe-area-inset-top));
+    right: calc(10px + env(safe-area-inset-right));
+    left: auto;
     bottom: auto;
   }
 }
@@ -191,6 +187,7 @@ body.touch-mode-drag .touch-drag-zone {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -221,13 +218,14 @@ body.touch-mode-drag.screen-playing .touch-drag-zone::before {
   left: 50%;
   bottom: calc(18px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
+  max-width: calc(100% - 32px);
   padding: 6px 12px;
   border-radius: 999px;
   background: rgba(13, 15, 20, 0.6);
   color: rgba(240, 244, 250, 0.85);
   font: 600 12px/1.2 'Inter', system-ui, sans-serif;
   letter-spacing: 0.03em;
-  white-space: nowrap;
+  text-align: center;
   pointer-events: none;
   opacity: 0;
 }
@@ -235,6 +233,11 @@ body.touch-mode-drag.screen-playing .touch-drag-zone::before {
 body.touch-mode-drag.screen-playing .touch-drag-zone:not(.is-used) .touch-drag-hint {
   display: block;
   animation: touch-hint-fade 5s ease forwards;
+}
+
+body.left-handed .touch-drag-hint .hint-right,
+body:not(.left-handed) .touch-drag-hint .hint-left {
+  display: none;
 }
 
 @keyframes touch-hint-fade {
@@ -246,20 +249,15 @@ body.touch-mode-drag.screen-playing .touch-drag-zone:not(.is-used) .touch-drag-h
 
 /* ------------------------------------------------------------ menu screens */
 
-/* Title / pause / victory: hide everything but the MENU button */
-body.screen-menu .touch-group--move,
-body.screen-menu .touch-group--jump,
-body.screen-menu .touch-drag-zone {
+/* Title / pause / victory / how-to: the menu overlay (z 25) covers the whole screen and has its own
+   buttons, so hide every touch control (they could not be tapped through the overlay anyway). */
+body.screen-menu .touch-controls {
   display: none !important;
 }
 
-body.screen-menu .touch-group--top .touch-btn:not([data-ui='menu']) {
-  display: none !important;
-}
-
-/* Hide touch overlay when any modal or dev panel is open */
+/* Hide the touch overlay while a modal (teleport / multiplayer / settings / leaderboard) is open */
 .modal:not(.hidden) ~ .touch-controls,
-.dev-panel:not(.hidden) ~ .touch-controls {
+body:has(.modal:not(.hidden)) .touch-controls {
   display: none !important;
 }
 
@@ -278,6 +276,8 @@ body.screen-menu .touch-group--top .touch-btn:not([data-ui='menu']) {
     align-items: center;
     justify-content: center;
     padding: 24px;
+    padding-top: max(24px, env(safe-area-inset-top));
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
     background: rgba(13, 15, 20, 0.96);
     color: #f0f4fa;
     font-family: 'Inter', system-ui, sans-serif;
@@ -313,11 +313,37 @@ body.screen-menu .touch-group--top .touch-btn:not([data-ui='menu']) {
   background: rgba(24, 32, 48, 0.9);
   color: #f7fafc;
   font: 700 15px 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+#rotate-overlay .rotate-btn:focus-visible {
+  outline: 3px solid #f6d55c;
+  outline-offset: 2px;
 }
 
 @keyframes rotate-hint {
   0%, 30% { transform: rotate(0deg); }
   55%, 85% { transform: rotate(-90deg); }
   100% { transform: rotate(0deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #rotate-overlay .rotate-icon,
+  body.touch-mode-drag.screen-playing .touch-drag-zone:not(.is-used) .touch-drag-hint {
+    animation: none;
+  }
+
+  body.touch-mode-drag.screen-playing .touch-drag-zone:not(.is-used) .touch-drag-hint {
+    opacity: 1;
+  }
+
+  .touch-btn {
+    transition: none;
+  }
+}
+
+body.reduced-motion #rotate-overlay .rotate-icon {
+  animation: none;
 }

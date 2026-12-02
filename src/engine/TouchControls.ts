@@ -1,11 +1,10 @@
 import type { InputManager } from './InputManager';
 import type { GameAction } from './InputSource';
-import { Platform } from './Platform';
+import { Platform, canFullscreen, detectTouchPrimary } from './Platform';
 
 export interface TouchUiCallbacks {
   onMenu: () => void;
   onMultiplayer: () => void;
-  onDevPanel?: () => void;
   onEmote?: () => void;
 }
 
@@ -62,17 +61,14 @@ export class TouchControls {
     document.addEventListener('pointercancel', this.handlePointerEnd);
     this.root.addEventListener('contextmenu', this.preventDefault);
     window.addEventListener('blur', this.releaseAll);
+    window.addEventListener('pagehide', this.releaseAll);
     document.addEventListener('visibilitychange', this.handleVisibility);
 
-    // Release drag input when gameplay stops (pause/menu), since the zone goes inert
+    // Release held touch input when gameplay stops (pause/menu/modal): the controls are hidden then
     try {
       new MutationObserver(() => {
-        if (
-          (this.jumpPointer || this.stickPointer) &&
-          !document.body.classList.contains('screen-playing')
-        ) {
-          this.resetDrag();
-        }
+        if (document.body.classList.contains('screen-playing')) return;
+        if (this.jumpPointer || this.stickPointer || this.actionCounts.size > 0) this.releaseAll();
       }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     } catch {
       // Ignore
@@ -114,32 +110,52 @@ export class TouchControls {
   // ---------------------------------------------------------------- setup
 
   private detectTouchCapability(): void {
-    const isTouch =
-      'ontouchstart' in window ||
-      navigator.maxTouchPoints > 0 ||
-      window.matchMedia('(pointer: coarse)').matches;
+    if (detectTouchPrimary()) document.body.classList.add('is-touch');
 
-    if (isTouch) {
-      document.body.classList.add('is-touch');
-    }
-
-    // Also auto-enable if a touch pointer appears later (e.g., 2-in-1 laptops)
-    let firstTouchHandled = false;
+    // Also switch on if a touch pointer appears later (e.g., 2-in-1 laptops). The canvas reserve depends
+    // on body.is-touch, so trigger a resize when it changes.
     window.addEventListener(
       'pointerdown',
       (e) => {
-        if (e.pointerType === 'touch') {
-          document.body.classList.add('is-touch');
-          if (!firstTouchHandled) {
-            firstTouchHandled = true;
-            if (Platform.autoFullscreen) {
-              void Platform.requestFullscreen().then(() => Platform.lockLandscape());
-            }
-          }
-        }
+        if (e.pointerType !== 'touch' || document.body.classList.contains('is-touch')) return;
+        document.body.classList.add('is-touch');
+        window.dispatchEvent(new Event('resize'));
       },
       { passive: true }
     );
+
+    // Fullscreen needs user activation, which touch only grants on pointerup/touchend (not pointerdown).
+    // Try once per enable of the setting so leaving fullscreen manually is respected.
+    let fsTried = false;
+    window.addEventListener(
+      'pointerup',
+      (e) => {
+        if (!Platform.autoFullscreen) {
+          fsTried = false;
+          return;
+        }
+        if (fsTried || e.pointerType !== 'touch' || !canFullscreen()) return;
+        const t = e.target as Element | null;
+        if (t?.closest('input, textarea, select, a')) return;
+        fsTried = true;
+        void Platform.requestFullscreen().then(() => Platform.lockLandscape());
+      },
+      { passive: true }
+    );
+
+    // iOS Safari ignores user-scalable=no: block pinch-zoom gestures and long-press menus outside text fields
+    const notField = (t: EventTarget | null): boolean =>
+      !(t instanceof Element && t.closest('input, textarea, select, [contenteditable="true"]'));
+    document.addEventListener(
+      'gesturestart',
+      (e) => {
+        e.preventDefault();
+      },
+      { passive: false }
+    );
+    document.addEventListener('contextmenu', (e) => {
+      if (notField(e.target)) e.preventDefault();
+    });
   }
 
   private createEmoteButton(): void {
@@ -161,7 +177,13 @@ export class TouchControls {
     zone.setAttribute('aria-hidden', 'true');
     const hint = document.createElement('div');
     hint.className = 'touch-drag-hint';
-    hint.textContent = 'hold right side to charge • drag to aim';
+    const right = document.createElement('span');
+    right.className = 'hint-right';
+    right.textContent = 'hold the right side to charge • drag to aim';
+    const left = document.createElement('span');
+    left.className = 'hint-left';
+    left.textContent = 'hold the left side to charge • drag to aim';
+    hint.append(right, left);
     zone.appendChild(hint);
 
     const top = this.root.querySelector('.touch-group--top');
@@ -233,7 +255,6 @@ export class TouchControls {
       window.setTimeout(() => btn.classList.remove('is-active'), 140);
       if (uiAction === 'menu') this.callbacks.onMenu();
       else if (uiAction === 'mp') this.callbacks.onMultiplayer();
-      else if (uiAction === 'dev') this.callbacks.onDevPanel?.();
       else if (uiAction === 'emote') this.callbacks.onEmote?.();
       return;
     }
@@ -250,6 +271,9 @@ export class TouchControls {
       }
     }
 
+    // A pointer that never reported pointerup (lost events) must not leave its old action stuck
+    const stale = this.pointerActions.get(e.pointerId);
+    if (stale) this.releaseAction(stale);
     this.pointerActions.set(e.pointerId, action);
     this.pressAction(action);
   };

@@ -75,6 +75,46 @@ async function main(): Promise<void> {
   check('RLE rejects garbage', InputRecorder.decode('zz!!') === null);
   check('RLE is compact', rec.encode().length < masks.length / 4, `${rec.encode().length} chars`);
 
+  console.log('Save / restore');
+  {
+    // Save in the middle of a charge, round-trip through JSON, restore, and continue:
+    // must match an uninterrupted run tick for tick (replays depend on this).
+    const seq = scriptedMasks();
+    const cut = 40; // inside the second charge
+    applyPhysicsPreset('crown');
+    const a2 = new GameSim(defaultTowerDef(), null);
+    a2.reset();
+    const ia = new MaskInput();
+    for (const m of seq) {
+      ia.push(m);
+      a2.step(GAME_CONFIG.FIXED_DT, ia);
+    }
+    const b2 = new GameSim(defaultTowerDef(), null);
+    b2.reset();
+    const ib = new MaskInput();
+    for (let i = 0; i < cut; i++) {
+      ib.push(seq[i]);
+      b2.step(GAME_CONFIG.FIXED_DT, ib);
+    }
+    const chargingAtCut = b2.player.state === 'charging';
+    const snap = JSON.parse(JSON.stringify(b2.snapshot()));
+    const c2 = new GameSim(defaultTowerDef(), null);
+    c2.reset();
+    c2.restore(snap);
+    const ic = new MaskInput();
+    ic.push(seq[cut - 1]); // the live game keeps the previous input edge
+    for (let i = cut; i < seq.length; i++) {
+      ic.push(seq[i]);
+      c2.step(GAME_CONFIG.FIXED_DT, ic);
+    }
+    check('save point is mid-charge', chargingAtCut);
+    check(
+      'restore mid-charge continues identically',
+      a2.player.x === c2.player.x && a2.player.y === c2.player.y && a2.player.jumps === c2.player.jumps,
+      JSON.stringify([a2.player.x, a2.player.y, c2.player.x, c2.player.y])
+    );
+  }
+
   console.log('Physics');
   applyPhysicsPreset('crown');
   {
@@ -170,10 +210,34 @@ async function main(): Promise<void> {
     }
   }
 
+  console.log('Full-tower solutions (scripts/fixtures, made by `npm run verify -- --solve`)');
+  {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const fs = (globalThis as any).process?.getBuiltinModule?.('node:fs');
+    for (const preset of ['crown', 'classic'] as const) {
+      const file = `scripts/fixtures/solution-${preset}.txt`;
+      if (!fs || !fs.existsSync(file)) {
+        console.log(`  - ${preset}: no fixture (skipped)`);
+        continue;
+      }
+      const inputs = String(fs.readFileSync(file, 'utf8')).trim();
+      const rec = InputRecorder.decode(inputs);
+      const res = verifySubmission({
+        name: 'fixture',
+        tower: defaultTowerDef(),
+        preset,
+        mirror: false,
+        inputs,
+        ticks: rec?.length ?? 0,
+      });
+      check(`${preset}: a full climb to the crown verifies on the server`, res.ok, JSON.stringify(res));
+    }
+  }
+
   console.log('Towers & share codes');
   {
     const def = defaultTowerDef();
-    check('default tower has 14 floors', def.rows.length === 14 * 22);
+    check('default tower has 10 floors', def.rows.length === 10 * 22);
     check('default tower validates', validateTowerDef(def) !== null);
     const code = await encodeShareCode(def);
     const back = await decodeShareCode(code);

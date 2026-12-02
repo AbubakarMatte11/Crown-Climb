@@ -119,6 +119,8 @@ export class SaveManager {
       typeof d.preset === 'string' &&
       typeof sim === 'object' &&
       typeof p === 'object' &&
+      typeof sim?.tiles === 'object' &&
+      sim?.tiles !== null &&
       typeof p?.x === 'number' &&
       Number.isFinite(p.x) &&
       typeof p?.y === 'number' &&

@@ -3,9 +3,13 @@
   "private": true,
   "version": "2.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "check:functions": "tsc --ignoreConfig --noEmit --strict --skipLibCheck --allowImportingTsExtensions --target es2023 --module esnext --moduleResolution bundler --lib ES2023,DOM netlify/functions/leaderboard.mts netlify/functions/replay.mts netlify/functions/ice-servers.mts",
     "preview": "vite preview",
     "test": "rolldown ./scripts/tests.ts --format esm --platform node --file ./.cache/tests.mjs && node ./.cache/tests.mjs",
     "verify": "rolldown ./scripts/verify-tower.ts --format esm --platform node --file ./.cache/verify.mjs && node ./.cache/verify.mjs",

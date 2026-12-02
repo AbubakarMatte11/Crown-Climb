@@ -93,7 +93,18 @@ export interface SecretWarpDef {
   readonly label: string;
 }
 
-export type FloorTheme = 'stone' | 'wood' | 'frost' | 'temple' | 'brass' | 'village' | 'storm';
+export type FloorTheme =
+  | 'stone'
+  | 'wood'
+  | 'frost'
+  | 'temple'
+  | 'brass'
+  | 'village'
+  | 'storm'
+  | 'alpine'
+  | 'cathedral'
+  | 'crystal'
+  | 'garden';
 
 export interface FloorMeta {
   readonly name: string;

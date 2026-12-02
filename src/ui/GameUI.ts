@@ -113,6 +113,8 @@ function reducedMotion(): boolean {
     (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
+let confirmSeq = 0;
+
 export class GameUI {
   private cb: GameUICallbacks;
   private root: HTMLDivElement;
@@ -133,6 +135,14 @@ export class GameUI {
     this.root.setAttribute('aria-modal', 'true');
     this.scroll = h('div', 'gu-scroll');
     this.root.append(h('div', 'gu-backdrop'), this.scroll);
+    // Keyboard/gamepad navigation shows a focus ring even when :focus-visible would not (gamepad has no key events)
+    this.root.addEventListener('pointerdown', () => this.root.classList.remove('gu-kbnav'), { passive: true });
+    // Buttons are activated from keydown (handleKey); stop the native Space/Enter keyup click from firing a second time
+    this.root.addEventListener('keyup', (e) => {
+      if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') {
+        if (!isTextInput(e.target as Element | null)) e.preventDefault();
+      }
+    });
     document.body.appendChild(this.root);
   }
 
@@ -224,8 +234,11 @@ export class GameUI {
   }
 
   private confirmBox(text: string, yesLabel: string, onYes: () => void, onNo: () => void): HTMLElement {
-    const box = h('div', 'gu-confirm', h('p', '', text));
+    const p = h('p', '', text);
+    p.id = `gu-confirm-${++confirmSeq}`;
+    const box = h('div', 'gu-confirm', p);
     box.setAttribute('role', 'alertdialog');
+    box.setAttribute('aria-labelledby', p.id);
     box.append(h('div', 'gu-grid2',
       this.btn(yesLabel, onYes, { cls: 'gu-yes', id: 'confirm-yes' }),
       this.btn('Cancel', onNo, { id: 'confirm-no' })));
@@ -308,21 +321,21 @@ export class GameUI {
       this.btn('How to Play', () => this.showHowTo('pause'), { icon: '?', id: 'howto' }),
       this.btn('Save', () => this.cb.onSave(), { icon: '\u{1F4BE}', id: 'save' }),
     );
-    const toggles = h('div', 'gu-grid2',
+    // Sound / Music / Restart / Quit share one grid: 2 columns normally, 4 on short landscape phones
+    const foot = h('div', 'gu-pfoot',
       toggle('Sound', '\u{1F50A}', !p.muted, () => this.cb.onToggleMute(), 'sound'),
       toggle('Music', '♫', !p.musicMuted, () => this.cb.onToggleMusic(), 'music'),
     );
-    const tail = h('div', 'gu-stack');
     if (this.confirm === 'restart') {
-      tail.append(this.confirmBox('Restart the run from Floor 1? Progress will be lost.', 'Restart',
+      foot.append(this.confirmBox('Restart the run from Floor 1? Progress will be lost.', 'Restart',
         () => { this.confirm = null; this.cb.onRestartRun(); },
         () => this.setConfirm(null, rerender, '[data-gid="restart"]')));
     } else {
-      tail.append(this.btn('Restart Run', () => this.setConfirm('restart', rerender), { cls: 'gu-danger', icon: '↺', id: 'restart' }));
+      foot.append(this.btn('Restart Run', () => this.setConfirm('restart', rerender), { cls: 'gu-danger', icon: '↺', id: 'restart' }));
     }
-    const quit = this.btn('Quit to Title', () => this.cb.onQuitToTitle(), { cls: 'gu-ghost', icon: '⏏', id: 'quit' });
+    foot.append(this.btn('Quit to Title', () => this.cb.onQuitToTitle(), { cls: 'gu-ghost', icon: '⏏', id: 'quit' }));
 
-    return h('div', 'gu-screen gu-pause', h('div', 'gu-card', head, main, h('div', 'gu-sep'), toggles, tail, quit));
+    return h('div', 'gu-screen gu-pause', h('div', 'gu-card', head, main, h('div', 'gu-sep'), foot));
   }
 
   // ---------- VICTORY ----------
@@ -447,15 +460,15 @@ export class GameUI {
       h('div', 'gu-ctrl', h('h4', '', '⌨ Keyboard'), h('ul', '',
         li(k('Space'), '/', k('W'), '/', k('↑'), ' hold to charge, release to jump'),
         li(k('A'), k('D'), '/', k('←'), k('→'), ' aim direction'),
-        li(k('Esc'), '/', k('P'), ' pause'))),
+        li(k('Esc'), ' pause • keys can be rebound in Settings'))),
       h('div', 'gu-ctrl', h('h4', '', '\u{1F446} Touch'), h('ul', '',
-        li('Use the on-screen ← JUMP → buttons'),
-        li('or drag anywhere to aim, release to jump'),
+        li('Hold JUMP to charge; hold ◀ or ▶ to aim, then release'),
+        li('Drag mode (Settings): hold the right side to charge, drag to aim'),
         li('MENU button to pause'))),
       h('div', 'gu-ctrl', h('h4', '', '\u{1F3AE} Gamepad'), h('ul', '',
         li(k('A'), ' hold to charge, release to jump'),
         li('Stick / D-pad to aim'),
-        li(k('Start'), ' pause • D-pad + ', k('A'), ' navigate menus'))),
+        li(k('Start'), ' pause • D-pad + ', k('A'), ' select • ', k('B'), ' back'))),
     );
     const tip = h('p', 'gu-tip', 'Stuck? Type ', k('goto'), ' while playing to teleport to any coordinates. Teleported runs don’t count for the leaderboard.');
 
@@ -473,9 +486,11 @@ export class GameUI {
     if (isTextInput(document.activeElement)) return false;
     const ae = document.activeElement as HTMLElement | null;
     const inside = !!ae && this.root.contains(ae);
+    if (code !== 'Escape' && code !== 'GamepadB') this.root.classList.add('gu-kbnav');
 
     switch (code) {
       case 'Escape':
+      case 'GamepadB':
         if (this.confirm) {
           const id = this.confirm === 'restart' ? 'restart' : 'newgame';
           this.confirm = null;
@@ -506,14 +521,48 @@ export class GameUI {
     }
   }
 
+  /** Spatial focus movement (works for the 2-4 column grids); falls back to linear order with wrap-around. */
   private moveFocus(code: string, cur: HTMLElement | null): void {
     const list = this.focusables();
     if (!list.length) return;
-    if (!cur) { list[0].focus(); return; }
-    const idx = list.indexOf(cur);
-    const forward = code === 'ArrowDown' || code === 'ArrowRight';
-    const ni = idx < 0 ? 0 : (idx + (forward ? 1 : -1) + list.length) % list.length;
-    list[ni].focus();
-    list[ni].scrollIntoView({ block: 'nearest' });
+    const idx = cur ? list.indexOf(cur) : -1;
+    if (idx < 0) { this.focusEl(list[0]); return; }
+
+    const r = list[idx].getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const vertical = code === 'ArrowUp' || code === 'ArrowDown';
+    const sign = code === 'ArrowDown' || code === 'ArrowRight' ? 1 : -1;
+    let best: HTMLElement | null = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      if (i === idx) continue;
+      const b = list[i].getBoundingClientRect();
+      const dx = b.left + b.width / 2 - cx;
+      const dy = b.top + b.height / 2 - cy;
+      const primary = (vertical ? dy : dx) * sign;
+      if (primary <= 4) continue;
+      let secondary: number;
+      if (vertical) {
+        // horizontal gap between the boxes (0 when they overlap in x)
+        secondary = Math.max(0, b.left - r.right, r.left - b.right);
+      } else {
+        // left/right only moves within the same row
+        if (b.bottom <= r.top + 4 || b.top >= r.bottom - 4) continue;
+        secondary = Math.abs(dy);
+      }
+      const score = primary + secondary * 2;
+      if (score < bestScore) { bestScore = score; best = list[i]; }
+    }
+    if (!best) {
+      const forward = sign > 0;
+      best = list[(idx + (forward ? 1 : -1) + list.length) % list.length];
+    }
+    this.focusEl(best);
+  }
+
+  private focusEl(el: HTMLElement): void {
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }
